@@ -16,6 +16,12 @@ public final class AlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        synchronized (Alarms.class) {
+            receive(context, intent);
+        }
+    }
+
+    private void receive(Context context, Intent intent) {
         int rc = intent.getIntExtra("rc", -1);
         if (rc < 0) {
             return;

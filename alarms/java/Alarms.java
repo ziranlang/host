@@ -1,12 +1,17 @@
 package com.ziran.modules;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.AtomicFile;
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,6 +19,10 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,25 +50,221 @@ public final class Alarms {
     static final String FILE = "ziran-alarms.json";
     static final String ACTION = "com.ziran.modules.ALARM";
 
+    private static final int NOTIFICATION_REQUEST = 62110;
+
+    private final Activity activity;
     private final Context context;
+    private boolean requestedNotifications;
 
     public Alarms(Activity activity) {
+        this.activity = activity;
         context = activity.getApplicationContext();
     }
 
     public String call(String request) {
+        synchronized (Alarms.class) {
+            try {
+                JSONObject q = new JSONObject(request);
+                switch (q.getString("op")) {
+                    case "schedule":
+                        return schedule(q);
+                    case "cancel":
+                        return cancel(q.getString("id"));
+                    case "replace":
+                        return replace(q.getString("prefix"), q.getJSONArray("alarms"));
+                    case "status":
+                        return status();
+                    case "authorize":
+                        return authorize();
+                    default:
+                        return error("request");
+                }
+            } catch (Exception failure) {
+                return error("request");
+            }
+        }
+    }
+
+    private String permission() {
+        AlarmManager manager =
+            (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        NotificationManager notifications =
+            (NotificationManager) context.getSystemService(
+                Context.NOTIFICATION_SERVICE);
+        if (manager == null || notifications == null) {
+            return "unavailable";
+        }
+        if (Build.VERSION.SDK_INT >= 24 && !notifications.areNotificationsEnabled()) {
+            return "notifications-disabled";
+        }
+        if (Build.VERSION.SDK_INT >= 31 && !manager.canScheduleExactAlarms()) {
+            return "exact-alarm-permission";
+        }
+        return null;
+    }
+
+    private String status() throws JSONException {
+        String reason = permission();
+        JSONObject reply = new JSONObject();
+        reply.put("state", reason == null ? "ready" : "unavailable");
+        if (reason != null) {
+            reply.put("error", reason);
+        }
+        reply.put("zone", TimeZone.getDefault().getID());
+        return reply.toString();
+    }
+
+    private String authorize() throws JSONException {
+        String reason = permission();
+        if (!"notifications-disabled".equals(reason)
+            && !"exact-alarm-permission".equals(reason)) {
+            return status();
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing()) {
+                return;
+            }
+            Intent settings;
+            Uri packageUri = Uri.fromParts("package", context.getPackageName(), null);
+            if ("exact-alarm-permission".equals(reason)) {
+                settings = new Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri);
+            } else if (Build.VERSION.SDK_INT >= 33
+                && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                && (!requestedNotifications
+                    || activity.shouldShowRequestPermissionRationale(
+                        Manifest.permission.POST_NOTIFICATIONS))) {
+                requestedNotifications = true;
+                activity.requestPermissions(
+                    new String[] {Manifest.permission.POST_NOTIFICATIONS},
+                    NOTIFICATION_REQUEST);
+                return;
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                settings =
+                    new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+            } else {
+                settings = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri);
+            }
+            try {
+                activity.startActivity(settings);
+            } catch (ActivityNotFoundException ignored) {
+                // A subsequent status check still reports the permission that is
+                // missing.
+            }
+        });
+        return new JSONObject().put("state", "requested").toString();
+    }
+
+    /** Replace one caller's complete pending set with a single durable update. */
+    private String replace(String prefix, JSONArray requested)
+        throws JSONException, IOException {
+        if (prefix.isEmpty() || prefix.length() > 128) {
+            return error("request");
+        }
+        String reason = permission();
+        if (requested.length() > 0 && reason != null) {
+            return error(reason);
+        }
+        JSONObject state = read(context);
+        JSONArray previous = state.optJSONArray("alarms");
+        JSONArray next = new JSONArray();
+        HashMap<String, JSONObject> replaced = new HashMap<>();
+        ArrayList<JSONObject> retired = new ArrayList<>();
+        for (int i = 0; previous != null && i < previous.length(); i++) {
+            JSONObject spec = previous.getJSONObject(i);
+            if (spec.getString("id").startsWith(prefix)) {
+                JSONObject duplicate = replaced.put(identity(spec), spec);
+                if (duplicate != null) {
+                    retired.add(duplicate);
+                }
+            } else {
+                next.put(spec);
+            }
+        }
+        int rc = state.optInt("next", 1);
+        long now = System.currentTimeMillis();
+        HashSet<String> considered = new HashSet<>();
+        ArrayList<JSONObject> added = new ArrayList<>();
+        ArrayList<JSONObject> retained = new ArrayList<>();
+        for (int i = 0; i < requested.length(); i++) {
+            JSONObject spec = requested.getJSONObject(i);
+            String id = spec.getString("id");
+            long at = spec.getLong("at");
+            if (!id.startsWith(prefix) || id.length() > 128 || at <= 0) {
+                return error("request");
+            }
+            String key = identity(spec);
+            if (!considered.add(key)) {
+                return error("request");
+            }
+            if (at <= now) {
+                continue;
+            }
+            String title = spec.getString("title"), text = spec.getString("text");
+            JSONObject same = replaced.remove(key);
+            if (same != null && same.getString("title").equals(title)
+                && same.getString("text").equals(text)) {
+                next.put(same);
+                retained.add(same);
+            } else {
+                if (same != null) {
+                    retired.add(same);
+                }
+                if (rc <= 0 || rc == Integer.MAX_VALUE) {
+                    return error("capacity");
+                }
+                JSONObject addedSpec = new JSONObject()
+                                           .put("id", id)
+                                           .put("at", at)
+                                           .put("title", title)
+                                           .put("text", text)
+                                           .put("rc", rc++);
+                added.add(addedSpec);
+                next.put(addedSpec);
+            }
+        }
+        retired.addAll(replaced.values());
+        boolean saved = false;
         try {
-            JSONObject q = new JSONObject(request);
-            String op = q.getString("op");
-            if (op.equals("schedule")) {
-                return schedule(q);
+            for (JSONObject spec : added) {
+                arm(context, spec);
             }
-            if (op.equals("cancel")) {
-                return cancel(q.getString("id"));
+            for (JSONObject spec : retained) {
+                arm(context, spec);
             }
-            return error("request");
-        } catch (Exception failure) {
-            return error("request");
+            if (!added.isEmpty() || !retired.isEmpty()) {
+                state.put("next", rc).put("alarms", next);
+                write(context, state);
+            }
+            saved = true;
+        } catch (SecurityException failure) {
+            return error("exact-alarm-permission");
+        } catch (IOException failure) {
+            return error("persist");
+        } catch (IllegalStateException failure) {
+            return error("capacity");
+        } finally {
+            cancelSpecs(saved ? retired : added);
+        }
+        return new JSONObject().put("state", "replaced").toString();
+    }
+
+    private static String identity(JSONObject spec) throws JSONException {
+        return spec.getString("id") + "\n" + spec.getLong("at");
+    }
+
+    private void cancelSpecs(ArrayList<JSONObject> specs) {
+        AlarmManager manager =
+            (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (manager != null) {
+            for (JSONObject spec : specs) {
+                PendingIntent intent = pending(context, spec.optInt("rc"));
+                manager.cancel(intent);
+                intent.cancel();
+            }
         }
     }
 
@@ -77,26 +282,15 @@ public final class Alarms {
         return reply.toString();
     }
 
-    private synchronized String schedule(JSONObject q) {
+    private String schedule(JSONObject q) {
         String id = q.optString("id", "");
         long at = q.optLong("at", 0);
         if (id.length() == 0 || id.length() > 128 || at <= 0) {
             return error("request");
         }
-        AlarmManager manager =
-            (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (manager == null) {
-            return error("request");
-        }
-        if (Build.VERSION.SDK_INT >= 31 && !manager.canScheduleExactAlarms()) {
-            return error("exact-alarm-permission");
-        }
-        NotificationManager notifications =
-            (NotificationManager) context.getSystemService(
-                Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 24 && notifications != null
-            && !notifications.areNotificationsEnabled()) {
-            return error("notifications-disabled");
+        String reason = permission();
+        if (reason != null) {
+            return error(reason);
         }
         try {
             JSONObject state = read(context);
@@ -131,7 +325,7 @@ public final class Alarms {
         }
     }
 
-    private synchronized String cancel(String id) {
+    private String cancel(String id) {
         try {
             JSONObject state = read(context);
             JSONArray alarms = state.optJSONArray("alarms");

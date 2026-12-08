@@ -10,6 +10,12 @@ import org.json.JSONObject;
 public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
+        synchronized (Alarms.class) {
+            receive(context, intent);
+        }
+    }
+
+    private void receive(Context context, Intent intent) {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }

@@ -27,6 +27,29 @@ host's one-shot `ResultActivity` registry without adding app-specific callbacks
 to the drawing host. Browser providers export `prepare()` returning
 `call(request)` and `dispose()`.
 
+## Portable C providers
+
+A provider can declare one C implementation for all three hosts.
+
+```json
+{"c":{"abi":1,"entry":"zx_example_request","sources":["example.c"]}}
+```
+
+Declare a unique function with the signature in `c_service.h`. The host
+passes UTF-8 request bytes and a caller-owned output buffer, each limited to
+1 MiB. Return the number of output bytes, including zero for an empty string,
+or `-1` when a request has no reply. Embedded NUL bytes and a leading BOM
+are preserved. Invalid UTF-8, oversized data and failed calls return
+`undefined`. The buffers are borrowed for the call, and the provider must
+write every byte included in its returned length. Keep the C implementation
+freestanding and supply platform dependencies through separate services.
+
+Linux and Android link the same sources into the native host. The web build
+uses Clang with LLD (`ZIRAN_WASM_CC` selects a compiler) to produce an isolated
+WebAssembly instance for each provider. Keep the public TypeScript wrapper in
+the package entry compiled to ZX. `c` is exclusive with target-specific
+provider declarations in the same descriptor.
+
 Descriptors and provider sources are maintained files. Initializer headers,
 source lists and transpiled JavaScript belong in ignored build output. Type-only
 imports do not introduce runtime modules or providers.

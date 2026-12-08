@@ -7,6 +7,9 @@
     "include": [
       "android.c",
       "android.h",
+      "c_service.c",
+      "c_service.h",
+      "c_service_wasm.c",
       "services.c",
       "services.h"
     ]

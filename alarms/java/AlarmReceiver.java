@@ -1,0 +1,91 @@
+package com.ziran.modules;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Posts the notification for one fired reminder and consumes it. */
+public final class AlarmReceiver extends BroadcastReceiver {
+    private static final String CHANNEL = "ziran-alarms";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        int rc = intent.getIntExtra("rc", -1);
+        if (rc < 0) {
+            return;
+        }
+        JSONObject state;
+        try {
+            state = Alarms.read(context);
+        } catch (Exception failure) {
+            return;
+        }
+        JSONArray alarms = state.optJSONArray("alarms");
+        if (alarms == null) {
+            return;
+        }
+        JSONArray kept = new JSONArray();
+        JSONObject fired = null;
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject spec = alarms.optJSONObject(i);
+            if (spec == null) {
+                continue;
+            }
+            if (spec.optInt("rc", -1) == rc && fired == null) {
+                fired = spec;
+            } else {
+                kept.put(spec);
+            }
+        }
+        if (fired == null) {
+            return;
+        }
+        try {
+            state.put("alarms", kept);
+            Alarms.write(context, state);
+        } catch (Exception failure) {
+            // The fired specification stays until the next sync cleans it.
+        }
+        notify(context, fired);
+    }
+
+    private static void notify(Context context, JSONObject spec) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(
+            Context.NOTIFICATION_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        String title = spec.optString("title", ""), text = spec.optString("text", "");
+        int icon = context.getResources().getIdentifier(
+            "icon", "drawable", context.getPackageName());
+        if (icon == 0) {
+            icon = android.R.drawable.ic_dialog_info;
+        }
+        Notification notification;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_DEFAULT);
+            manager.createNotificationChannel(channel);
+            notification = new Notification.Builder(context, CHANNEL)
+                               .setSmallIcon(icon)
+                               .setContentTitle(title)
+                               .setContentText(text)
+                               .setAutoCancel(true)
+                               .build();
+        } else {
+            notification = new Notification.Builder(context)
+                               .setSmallIcon(icon)
+                               .setContentTitle(title)
+                               .setContentText(text)
+                               .setAutoCancel(true)
+                               .getNotification();
+        }
+        manager.notify(spec.optInt("rc", 0), notification);
+    }
+}

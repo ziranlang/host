@@ -5,6 +5,7 @@
   "entries": {},
   "hosts": {
     "include": [
+      "alarms/",
       "android.c",
       "android.h",
       "c_service.c",

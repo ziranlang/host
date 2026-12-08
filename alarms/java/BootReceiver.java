@@ -1,0 +1,41 @@
+package com.ziran.modules;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Re-arms every still-future persisted reminder after the device boots. */
+public final class BootReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+            return;
+        }
+        JSONObject state;
+        try {
+            state = Alarms.read(context);
+        } catch (Exception failure) {
+            return;
+        }
+        JSONArray alarms = state.optJSONArray("alarms");
+        if (alarms == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject spec = alarms.optJSONObject(i);
+            if (spec == null || spec.optLong("at", 0) <= now) {
+                continue;
+            }
+            try {
+                Alarms.arm(context, spec);
+            } catch (SecurityException failure) {
+                // The reminder re-arms when the caller schedules again.
+            } catch (Exception failure) {
+                // A stale specification is skipped.
+            }
+        }
+    }
+}

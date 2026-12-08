@@ -1,0 +1,35 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "fcaf9b93e66ac2d709a579f8e85bac4490222a10aee9a9cdbfe0e0870fce657c"
+  },
+  "commit": "7d9cd1f37d4a03917ab46020bd0653f01ced53ca",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {},
+  "format": 1,
+  "hosts": {
+    "files": {
+      "alarms/java/AlarmReceiver.java": "2cf129bbae6fe110f05db41102b0a60f914061d7488f197327e9ecfe927561bf",
+      "alarms/java/Alarms.java": "a413fc3897b7a47aa3b460edb53524c9bfaec4519daac6cc29ae4296b7a7097e",
+      "alarms/java/BootReceiver.java": "42d22338aedb8ef3d28777a61b7162ac04d622b2931ffd442c93490a6a0102b4",
+      "alarms/native.c": "1b9b1ee64f64ee1f3299a0efc86e8ce96335c45c3166458aabe2a63da9f9d948",
+      "alarms/service.json": "084d0011ac6e411b572536b0e7f2eacb969cde67e58535979ad66e27a1e3eec6",
+      "android.c": "2b586c1c891e5a6c680e52cd15b57997a72390ab200fb7e1cd232cd67cc9f9e7",
+      "android.h": "3dc67be4024e101045c55cc8792a45c94495149486ddec932ef995957d15871a",
+      "c_service.c": "eeeb13ea56b170e8f5f0c38fd4c121f0b951c993d17224ec2c46767feb092a12",
+      "c_service.h": "a1d758191bd1ebf6effcae973f7850acda2c58dbc8133d74d85dcf6ae4ee23b5",
+      "c_service_wasm.c": "d6d907744bd953b9cc2cbe5dd2970cd343a7de342caaa8b2e8a4372143cc3190",
+      "services.c": "88a3ed49fd2e29d4d1d107754c2d22e84b994c6a1822ec7d0f79100e320c49f7",
+      "services.h": "eeae1a3c28e68444e3041c839299072df35da5c4f6f1a6f9f345a8f300884ea5"
+    },
+    "service": null
+  },
+  "name": "ziran/host",
+  "toolchain": {
+    "commit": "729d38c37d32d2508a46aa01551d04629ce0c31f",
+    "compiler_sha256": "9e5a987985393a644c3b7581817c11b4aa3708e283c6c0fe6d95170ae169230a",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}

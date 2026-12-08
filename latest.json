@@ -1,18 +1,18 @@
 {
   "bundle": {
     "file": "bundle.tar",
-    "sha256": "fcaf9b93e66ac2d709a579f8e85bac4490222a10aee9a9cdbfe0e0870fce657c"
+    "sha256": "cafe534d7eb34be33dd4e2c6a17345e86c3828bb4765cf91f3f4bdc20b878e17"
   },
-  "commit": "7d9cd1f37d4a03917ab46020bd0653f01ced53ca",
+  "commit": "32bea79daf8cd07fc531f5d6a7986238c261c45b",
   "dependencies": {},
   "dirty": false,
   "entries": {},
   "format": 1,
   "hosts": {
     "files": {
-      "alarms/java/AlarmReceiver.java": "2cf129bbae6fe110f05db41102b0a60f914061d7488f197327e9ecfe927561bf",
-      "alarms/java/Alarms.java": "a413fc3897b7a47aa3b460edb53524c9bfaec4519daac6cc29ae4296b7a7097e",
-      "alarms/java/BootReceiver.java": "42d22338aedb8ef3d28777a61b7162ac04d622b2931ffd442c93490a6a0102b4",
+      "alarms/java/AlarmReceiver.java": "69973a3d4c6bd2ecda3048441ab2f30ac0b554d7a2aaa7640b687d988166c254",
+      "alarms/java/Alarms.java": "249bc581a4bcfd2b8c6320c3ae41807a809aab8e9da73bcfb3ea118a64039dda",
+      "alarms/java/BootReceiver.java": "53f19a6eda412a68eeba1746d61dd0645ffb992c1ac9695d05701cf7d7b0fcd2",
       "alarms/native.c": "1b9b1ee64f64ee1f3299a0efc86e8ce96335c45c3166458aabe2a63da9f9d948",
       "alarms/service.json": "084d0011ac6e411b572536b0e7f2eacb969cde67e58535979ad66e27a1e3eec6",
       "android.c": "2b586c1c891e5a6c680e52cd15b57997a72390ab200fb7e1cd232cd67cc9f9e7",
@@ -27,8 +27,8 @@
   },
   "name": "ziran/host",
   "toolchain": {
-    "commit": "729d38c37d32d2508a46aa01551d04629ce0c31f",
-    "compiler_sha256": "9e5a987985393a644c3b7581817c11b4aa3708e283c6c0fe6d95170ae169230a",
+    "commit": "84dfa07edd0fd07c461069fb7913b4c819b56ba3",
+    "compiler_sha256": "740ad8879d791c1fe3b5118e6ac6a54a1328abc4ebd38cbdac9b3e63f0bd1cb4",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }

@@ -1,12 +1,42 @@
 {
   "bundle": {
     "file": "bundle.tar",
-    "sha256": "69bcd77750e18d3e1fe5d32d77fce4ded6b2b6a310853900662bd40dbf107662"
+    "sha256": "d2f8741c5d33dd80b88e771403324e914f140ae64cfc5a23200556e9a5a6e7fd"
   },
-  "commit": "266c1f72836abb13d55dc711c30798beabb28dae",
+  "commit": "e3b4f6b119b68353dfb2b474831194fca9949e1b",
   "dependencies": {},
   "dirty": false,
-  "entries": {},
+  "entries": {
+    "host": {
+      "api": {
+        "entry": -1,
+        "functions": 1,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "valueService",
+                "type": "(arg0: string) => (arg0: unknown) => unknown"
+              },
+              {
+                "name": "service",
+                "type": "(arg0: string) => (arg0: string) => string | void"
+              }
+            ],
+            "id": "host.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "host.zx",
+      "interface": "host.zx.d.ts",
+      "interface_sha256": "5580c8f42a4b8f8d3ee80fc1f1e58b7c05257bee38fda231ee76afe45e97d2a9",
+      "kind": "library",
+      "sha256": "d793bc1557318720866788c2249347e4fe4a16d92cf8652dc6d970053cd79dda",
+      "source": "host.ts"
+    }
+  },
   "format": 1,
   "hosts": {
     "files": {
@@ -15,20 +45,23 @@
       "alarms/java/BootReceiver.java": "53f19a6eda412a68eeba1746d61dd0645ffb992c1ac9695d05701cf7d7b0fcd2",
       "alarms/native.c": "dec4f88dcaf0328c886b8074065e586f8e7b5b73254b314adb71f7a104fed466",
       "alarms/service.json": "084d0011ac6e411b572536b0e7f2eacb969cde67e58535979ad66e27a1e3eec6",
-      "android.c": "1d672fd2d1dd4f3b51d74ed3187666cc68b95ca3ba19f0b4e30d386a4b215d54",
+      "android.c": "64da26e56d2387330b729c6f33c8a52d278ffe3f49733cef0ea654fd7ce4defb",
       "android.h": "b485bfd93f7ff8cf2d462dd19a2c60801b9bf0d16413530c32661f13e1f8169b",
       "c_service.c": "eeeb13ea56b170e8f5f0c38fd4c121f0b951c993d17224ec2c46767feb092a12",
       "c_service.h": "a1d758191bd1ebf6effcae973f7850acda2c58dbc8133d74d85dcf6ae4ee23b5",
       "c_service_wasm.c": "d6d907744bd953b9cc2cbe5dd2970cd343a7de342caaa8b2e8a4372143cc3190",
+      "native.c": "1fc7cbdf26bb7e980923969397c3ba3a81491703640b15fdf1d499472b16f5d8",
+      "native.json": "62c0fe12e7783aae750c446f085d41ef8655bbd1c5db87ce6eab63c8526638cf",
       "services.c": "60e7ff4cfc1bb472d53d7383d52a12353c748601afd710dff4acb0f62bbc7279",
       "services.h": "a05804e6ce9b635c3472a5536141f9248104ff946c24999397dcf30cacc28247"
     },
+    "native": "native.json",
     "service": null
   },
   "name": "ziran/host",
   "toolchain": {
-    "commit": "228c0359e4b04470554fd22543ed10c06c416f51",
-    "compiler_sha256": "92c603e3f1365203606878d9afd2947346f487a46ee66cd834b4427530241799",
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }

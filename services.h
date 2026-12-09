@@ -4,4 +4,8 @@
 typedef ZxValue (*ZxServiceCall)(ZxRuntime *, void *, ZxValue);
 void zx_register_service(ZxRuntime *, const char *, ZxServiceCall, void *,
                          void (*)(void *));
+/* Value bindings carry VM values within the calling runtime. A provider must
+   explicitly register this contract and own any cross-runtime transfer. */
+void zx_register_value_service(ZxRuntime *, const char *, ZxServiceCall, void *,
+                               void (*)(void *));
 #endif

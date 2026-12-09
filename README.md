@@ -1,10 +1,17 @@
 # Host services
 
-The core exposes one generic binding, `service("name")` from `ziran/host`.
+Use `service("name")` from `ziran/host` for string requests.
 Names are literal lowercase identifiers with optional digits and hyphens.
 Binding returns a normal callable value, including across compiled ZX imports.
 It accepts a string request and returns a string response, or `undefined` when
 the host has no provider. Modules own their typed API and wire representation.
+
+`valueService("name")` binds a local provider that accepts a ZX value and may
+return a ZX value. It uses a separate dispatch path. Only providers that
+register `zx_register_value_service` on native hosts or `callValue(request,
+runtime)` on web receive the request. Unavailable providers return `undefined`.
+A value provider owns the lifetime of any retained ZX values and any transfer
+between runtime instances.
 
 C embeddings can provide `ZxRuntime.call_service` directly. The optional registry
 in `services.c` supports several providers with per-runtime state and disposal;

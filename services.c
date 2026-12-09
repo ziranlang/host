@@ -6,14 +6,16 @@ typedef struct Service {
   struct Service *next;
   char *name;
   ZxServiceCall call;
+  int values;
   void *state;
   void (*dispose)(void *);
 } Service;
 
-static ZxValue dispatch(ZxRuntime *r, ZxValue name, ZxValue request) {
+static ZxValue dispatch_service(ZxRuntime *r, ZxValue name, ZxValue request,
+                                int values) {
   for (Service *s = r->service_host; s; s = s->next) {
     size_t n = strlen(s->name);
-    if (n != name.heap->length) {
+    if (s->values != values || n != name.heap->length) {
       continue;
     }
     size_t i = 0;
@@ -25,6 +27,14 @@ static ZxValue dispatch(ZxRuntime *r, ZxValue name, ZxValue request) {
     }
   }
   return zx_void();
+}
+
+static ZxValue dispatch(ZxRuntime *r, ZxValue name, ZxValue request) {
+  return dispatch_service(r, name, request, 0);
+}
+
+static ZxValue dispatch_values(ZxRuntime *r, ZxValue name, ZxValue request) {
+  return dispatch_service(r, name, request, 1);
 }
 
 static void close_services(ZxRuntime *r) {
@@ -39,16 +49,19 @@ static void close_services(ZxRuntime *r) {
     s = next;
   }
   r->service_host = NULL;
+  r->call_service = NULL;
+  r->call_value_service = NULL;
 }
 
-void zx_register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
-                         void *state, void (*dispose)(void *)) {
+static void register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
+                             void *state, void (*dispose)(void *), int values) {
   for (Service *s = r->service_host; s; s = s->next) {
     if (!strcmp(s->name, name)) {
       zx_error("duplicate host service: %s", name);
     }
   }
-  if (r->call_service && r->call_service != dispatch) {
+  if ((values && r->call_value_service && r->call_value_service != dispatch_values) ||
+      (!values && r->call_service && r->call_service != dispatch)) {
     zx_error("host service dispatcher already installed");
   }
   Service *s = calloc(1, sizeof *s);
@@ -57,9 +70,24 @@ void zx_register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
   }
   s->call = call;
   s->state = state;
+  s->values = values;
   s->dispose = dispose;
   s->next = r->service_host;
   r->service_host = s;
-  r->call_service = dispatch;
+  if (values) {
+    r->call_value_service = dispatch_values;
+  } else {
+    r->call_service = dispatch;
+  }
   r->close_services = close_services;
+}
+
+void zx_register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
+                         void *state, void (*dispose)(void *)) {
+  register_service(r, name, call, state, dispose, 0);
+}
+
+void zx_register_value_service(ZxRuntime *r, const char *name, ZxServiceCall call,
+                               void *state, void (*dispose)(void *)) {
+  register_service(r, name, call, state, dispose, 1);
 }

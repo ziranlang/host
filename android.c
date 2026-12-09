@@ -1,4 +1,5 @@
 #include "android.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 static JNIEnv *environment(ZxJavaService *h, int *attached) {
@@ -67,6 +68,39 @@ void zx_java_dispose(void *state) {
   free(h);
 }
 
+/* A thread the program started itself, such as a love game's, sees only the
+   system classes through FindClass; the app's classes come from its loader. */
+static jclass app_class(JNIEnv *env, jobject context, const char *name) {
+  jclass type = (*env)->FindClass(env, name);
+  if (type || !context) {
+    return type;
+  }
+  (*env)->ExceptionClear(env);
+  jclass context_type = (*env)->GetObjectClass(env, context);
+  jmethodID loader_of = (*env)->GetMethodID(env, context_type, "getClassLoader",
+                                            "()Ljava/lang/ClassLoader;");
+  jobject loader = (*env)->CallObjectMethod(env, context, loader_of);
+  jclass loader_type = (*env)->FindClass(env, "java/lang/ClassLoader");
+  jmethodID load = (*env)->GetMethodID(env, loader_type, "loadClass",
+                                       "(Ljava/lang/String;)Ljava/lang/Class;");
+  char dotted[256];
+  snprintf(dotted, sizeof dotted, "%s", name);
+  for (char *c = dotted; *c; c++) {
+    *c = *c == '/' ? '.' : *c;
+  }
+  jstring binary = (*env)->NewStringUTF(env, dotted);
+  type = loader && binary ? (*env)->CallObjectMethod(env, loader, load, binary) : NULL;
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    type = NULL;
+  }
+  (*env)->DeleteLocalRef(env, binary);
+  (*env)->DeleteLocalRef(env, loader_type);
+  (*env)->DeleteLocalRef(env, loader);
+  (*env)->DeleteLocalRef(env, context_type);
+  return type;
+}
+
 static ZxJavaService *java_service(void *platform, const char *name, int needs_window) {
   ZxAndroidContext *context = platform;
   JNIEnv *env = context ? context->env : NULL;
@@ -77,7 +111,7 @@ static ZxJavaService *java_service(void *platform, const char *name, int needs_w
   if (!h || (*env)->GetJavaVM(env, &h->vm) != JNI_OK) {
     zx_error("cannot initialize Java service");
   }
-  jclass type = (*env)->FindClass(env, name);
+  jclass type = app_class(env, context->application, name);
   if (!type) {
     zx_error("Java service class is missing: %s", name);
   }

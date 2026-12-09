@@ -67,7 +67,7 @@ void zx_java_dispose(void *state) {
   free(h);
 }
 
-ZxJavaService *zx_java_service(void *platform, const char *name) {
+static ZxJavaService *java_service(void *platform, const char *name, int needs_window) {
   ZxAndroidContext *context = platform;
   JNIEnv *env = context ? context->env : NULL;
   if (!env) {
@@ -81,15 +81,21 @@ ZxJavaService *zx_java_service(void *platform, const char *name) {
   if (!type) {
     zx_error("Java service class is missing: %s", name);
   }
-  jmethodID constructor =
-      (*env)->GetMethodID(env, type, "<init>", "(Landroid/app/Activity;)V");
+  jmethodID constructor = (*env)->GetMethodID(
+      env, type, "<init>",
+      needs_window ? "(Landroid/content/Context;"
+                     "Ljava/util/concurrent/atomic/AtomicReference;)V"
+                   : "(Landroid/content/Context;)V");
   h->call =
       (*env)->GetMethodID(env, type, "call", "(Ljava/lang/String;)Ljava/lang/String;");
   h->close = (*env)->GetMethodID(env, type, "close", "()V");
   if (!constructor || !h->call || !h->close) {
     zx_error("invalid Java service class: %s", name);
   }
-  jobject object = (*env)->NewObject(env, type, constructor, context->activity);
+  jobject object =
+      needs_window ? (*env)->NewObject(env, type, constructor, context->application,
+                                       context->window)
+                   : (*env)->NewObject(env, type, constructor, context->application);
   if (!object) {
     zx_error("cannot initialize Java service: %s", name);
   }
@@ -100,4 +106,12 @@ ZxJavaService *zx_java_service(void *platform, const char *name) {
     zx_error("cannot retain Java service: %s", name);
   }
   return h;
+}
+
+ZxJavaService *zx_java_service(void *platform, const char *name) {
+  return java_service(platform, name, 0);
+}
+
+ZxJavaService *zx_java_window_service(void *platform, const char *name) {
+  return java_service(platform, name, 1);
 }

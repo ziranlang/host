@@ -6,7 +6,8 @@
 // Borrowed during prepare only. Providers retain their own global references.
 typedef struct {
   JNIEnv *env;
-  jobject activity;
+  jobject application;
+  jobject window;
 } ZxAndroidContext;
 
 typedef struct {
@@ -16,6 +17,7 @@ typedef struct {
 } ZxJavaService;
 
 ZxJavaService *zx_java_service(void *, const char *);
+ZxJavaService *zx_java_window_service(void *, const char *);
 ZxValue zx_java_call(ZxRuntime *, ZxJavaService *, ZxValue);
 void zx_java_dispose(void *);
 #endif

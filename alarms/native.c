@@ -16,6 +16,6 @@ static ZxValue call(ZxRuntime *r, void *state, ZxValue request) {
 
 void zx_alarms_prepare(ZxRuntime *r, void *platform) {
   zx_register_service(r, "alarms", call,
-                      zx_java_service(platform, "com/ziran/modules/Alarms"),
+                      zx_java_window_service(platform, "com/ziran/modules/Alarms"),
                       zx_java_dispose);
 }

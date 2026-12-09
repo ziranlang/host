@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,13 +53,13 @@ public final class Alarms {
 
     private static final int NOTIFICATION_REQUEST = 62110;
 
-    private final Activity activity;
+    private final AtomicReference<Activity> window;
     private final Context context;
     private boolean requestedNotifications;
 
-    public Alarms(Activity activity) {
-        this.activity = activity;
-        context = activity.getApplicationContext();
+    public Alarms(Context context, AtomicReference<Activity> window) {
+        this.context = context;
+        this.window = window;
     }
 
     public String call(String request) {
@@ -120,8 +121,12 @@ public final class Alarms {
             && !"exact-alarm-permission".equals(reason)) {
             return status();
         }
+        Activity activity = window.get();
+        if (activity == null || activity.isFinishing()) {
+            return status();
+        }
         activity.runOnUiThread(() -> {
-            if (activity.isFinishing()) {
+            if (window.get() != activity || activity.isFinishing()) {
                 return;
             }
             Intent settings;

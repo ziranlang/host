@@ -1,0 +1,4 @@
+{
+  "register": "zx_host_register",
+  "sources": ["native.c"]
+}

@@ -66,3 +66,10 @@ Android package lists are resolved per ABI with pkg-config, exclusively under
 their dependency preparation; the app packager does not download or substitute
 host libraries. Generated `services.packages` belongs beside the other ignored
 service lists.
+
+The `host` ZX entry exports `service(name)` and `valueService(name)` through
+thin C native bindings. These bind providers already registered by an embedding
+host, including names chosen at runtime. They do not select or link providers:
+import a provider's own module to declare that build dependency. The direct
+`ziran/host` compiler bindings continue to require literal names for static
+provider discovery.

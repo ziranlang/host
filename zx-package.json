@@ -2,7 +2,12 @@
   "format": 1,
   "name": "ziran/host",
   "description": "Generic Tao host module for portable ZX applications.",
-  "entries": {},
+  "entries": {
+    "host": {
+      "source": "host.ts",
+      "kind": "library"
+    }
+  },
   "hosts": {
     "include": [
       "alarms/",
@@ -13,6 +18,7 @@
       "c_service_wasm.c",
       "services.c",
       "services.h"
-    ]
+    ],
+    "native": "native.json"
   }
 }

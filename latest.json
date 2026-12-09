@@ -1,9 +1,9 @@
 {
   "bundle": {
     "file": "bundle.tar",
-    "sha256": "8ce9013644f8f490e0c47c8163ab4e6aba88a0dd4441ac9bc01215b8a5095a4a"
+    "sha256": "69bcd77750e18d3e1fe5d32d77fce4ded6b2b6a310853900662bd40dbf107662"
   },
-  "commit": "824715902e286f220c243b5d70a6bc5e2616ec50",
+  "commit": "266c1f72836abb13d55dc711c30798beabb28dae",
   "dependencies": {},
   "dirty": false,
   "entries": {},
@@ -20,15 +20,15 @@
       "c_service.c": "eeeb13ea56b170e8f5f0c38fd4c121f0b951c993d17224ec2c46767feb092a12",
       "c_service.h": "a1d758191bd1ebf6effcae973f7850acda2c58dbc8133d74d85dcf6ae4ee23b5",
       "c_service_wasm.c": "d6d907744bd953b9cc2cbe5dd2970cd343a7de342caaa8b2e8a4372143cc3190",
-      "services.c": "88a3ed49fd2e29d4d1d107754c2d22e84b994c6a1822ec7d0f79100e320c49f7",
-      "services.h": "eeae1a3c28e68444e3041c839299072df35da5c4f6f1a6f9f345a8f300884ea5"
+      "services.c": "60e7ff4cfc1bb472d53d7383d52a12353c748601afd710dff4acb0f62bbc7279",
+      "services.h": "a05804e6ce9b635c3472a5536141f9248104ff946c24999397dcf30cacc28247"
     },
     "service": null
   },
   "name": "ziran/host",
   "toolchain": {
-    "commit": "aef9041f9353835634a36c42168190ecd056345e",
-    "compiler_sha256": "cd222ddd855a3896efdc15aa8d1d76907661c46e3d86afd320bd7aacc804ba44",
+    "commit": "228c0359e4b04470554fd22543ed10c06c416f51",
+    "compiler_sha256": "92c603e3f1365203606878d9afd2947346f487a46ee66cd834b4427530241799",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }

@@ -3,7 +3,7 @@
     "file": "bundle.tar",
     "sha256": "d2f8741c5d33dd80b88e771403324e914f140ae64cfc5a23200556e9a5a6e7fd"
   },
-  "commit": "e3b4f6b119b68353dfb2b474831194fca9949e1b",
+  "commit": "3e9b517b8be891b3f826fff16d326dacadeadf27",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -20,7 +20,7 @@
               },
               {
                 "name": "service",
-                "type": "(arg0: string) => (arg0: string) => string | void"
+                "type": "(arg0: string) => (arg0: string) => string | undefined"
               }
             ],
             "id": "host.ts"
@@ -31,9 +31,9 @@
       },
       "file": "host.zx",
       "interface": "host.zx.d.ts",
-      "interface_sha256": "5580c8f42a4b8f8d3ee80fc1f1e58b7c05257bee38fda231ee76afe45e97d2a9",
+      "interface_sha256": "a05331a3913b7379930e65d4ee7de79a1efc94ffc98164a7f6b1182c70cbfd85",
       "kind": "library",
-      "sha256": "d793bc1557318720866788c2249347e4fe4a16d92cf8652dc6d970053cd79dda",
+      "sha256": "3b3f173eb214df2cc7eed5c41882f9ba8ed938112d2ce5a214738c71d440c963",
       "source": "host.ts"
     }
   },
@@ -60,8 +60,8 @@
   },
   "name": "ziran/host",
   "toolchain": {
-    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
-    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "commit": "62c1729ab6dea8c62a016c5e832598587e6605b0",
+    "compiler_sha256": "c76d86d2ce6106757d34e4fcce530e9e6c609cd65d0e76f847e9b61453833516",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }

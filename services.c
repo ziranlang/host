@@ -9,6 +9,7 @@ typedef struct Service {
   int values;
   void *state;
   void (*dispose)(void *);
+  void (*flush)(void *);
 } Service;
 
 static ZxValue dispatch_service(ZxRuntime *r, ZxValue name, ZxValue request,
@@ -53,6 +54,14 @@ static void close_services(ZxRuntime *r) {
   r->call_value_service = NULL;
 }
 
+static void flush_services(ZxRuntime *r) {
+  for (Service *s = r->service_host; s; s = s->next) {
+    if (s->flush) {
+      s->flush(s->state);
+    }
+  }
+}
+
 static void register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
                              void *state, void (*dispose)(void *), int values) {
   for (Service *s = r->service_host; s; s = s->next) {
@@ -90,4 +99,15 @@ void zx_register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
 void zx_register_value_service(ZxRuntime *r, const char *name, ZxServiceCall call,
                                void *state, void (*dispose)(void *)) {
   register_service(r, name, call, state, dispose, 1);
+}
+
+void zx_register_service_flush(ZxRuntime *r, const char *name, void (*flush)(void *)) {
+  for (Service *s = r->service_host; s; s = s->next) {
+    if (!s->values && !strcmp(s->name, name)) {
+      s->flush = flush;
+      r->flush_services = flush_services;
+      return;
+    }
+  }
+  zx_error("unknown host service: %s", name);
 }

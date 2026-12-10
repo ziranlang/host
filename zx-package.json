@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/host",
-  "description": "Generic Tao host module for portable ZX applications.",
+  "description": "Call the platform services an app runs on.",
   "entries": {
     "host": {
       "source": "host.ts",

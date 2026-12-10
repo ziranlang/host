@@ -2,7 +2,7 @@
 
 Use `service("name")` from `ziran/host` for string requests.
 Names are literal lowercase identifiers with optional digits and hyphens.
-Binding returns a normal callable value, including across compiled ZX imports.
+Binding returns a normal callable value, including across compiled package imports.
 It accepts a string request and returns a string response, or `undefined` when
 the host has no provider. Modules own their typed API and wire representation.
 

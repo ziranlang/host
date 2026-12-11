@@ -65,7 +65,7 @@ static void flush_services(ZxRuntime *r) {
 static void register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
                              void *state, void (*dispose)(void *), int values) {
   for (Service *s = r->service_host; s; s = s->next) {
-    if (!strcmp(s->name, name)) {
+    if (s->values == values && !strcmp(s->name, name)) {
       zx_error("duplicate host service: %s", name);
     }
   }

@@ -13,6 +13,9 @@ runtime)` on web receive the request. Unavailable providers return `undefined`.
 A value provider owns the lifetime of any retained runtime values and any transfer
 between runtime instances.
 
+A service name may expose both string and value bindings. Each binding dispatches
+only to its matching ABI; registering the same name and ABI twice is an error.
+
 C embeddings can provide `ZxRuntime.call_service` directly. The registry
 in `services.c` supports several providers with per-runtime state and disposal;
 it is outside the execution core. Providers must return strings or undefined.

@@ -18,6 +18,7 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -32,15 +33,10 @@ import org.json.JSONObject;
    Reminder scheduling host.
 
    One generic scheduling capability under the service name "alarms": a
-   caller schedules one-shot reminders ({op: schedule, id, at, title, text})
-   and cancels every pending reminder of one id ({op: cancel, id}). Times
-   are epoch milliseconds, as AlarmManager consumes them. The recurrence
-   scope stays with the caller: it schedules one alarm per occurrence it
-   wants reminded about, so the package's own recurrence rules decide when
-   alarms exist. Specifications persist atomically in the application's
-   private files directory and are re-armed after boot by BootReceiver; the
-   AlarmReceiver posts the notification when an alarm fires and consumes
-   the one-shot specification. Failures surface in the reply instead of
+   caller schedules, replaces or cancels one-shot reminders and can maintain
+   a recurring local-calendar rule per id. Specifications persist atomically
+   in the application's private files directory and survive process death.
+   Failures surface in the reply instead of
    reporting success: persist failures report unavailable with error
    "persist", a denied exact-alarm capability reports
    "exact-alarm-permission" and disabled notifications report
@@ -52,6 +48,8 @@ public final class Alarms {
     static final String ACTION = "com.ziran.modules.ALARM";
 
     private static final int NOTIFICATION_REQUEST = 62110;
+    private static WeakReference<AtomicReference<Activity>> activeWindow =
+        new WeakReference<>(null);
 
     private final AtomicReference<Activity> window;
     private final Context context;
@@ -65,6 +63,7 @@ public final class Alarms {
     public String call(String request) {
         synchronized (Alarms.class) {
             try {
+                activeWindow = new WeakReference<>(window);
                 JSONObject q = new JSONObject(request);
                 switch (q.getString("op")) {
                     case "schedule":
@@ -77,6 +76,16 @@ public final class Alarms {
                         return status();
                     case "authorize":
                         return authorize();
+                    case "daily":
+                        return DailyAlarms.schedule(context, q);
+                    case "daily-cancel":
+                        return DailyAlarms.cancel(context, q.getString("id"));
+                    case "daily-opened":
+                        return DailyAlarms.opened(context, q.getString("id"));
+                    case "daily-status":
+                        return status(notificationPermission(context));
+                    case "daily-authorize":
+                        return authorize(false);
                     default:
                         return error("request");
                 }
@@ -86,7 +95,13 @@ public final class Alarms {
         }
     }
 
-    private String permission() {
+    static boolean focused() {
+        AtomicReference<Activity> reference = activeWindow.get();
+        Activity activity = reference == null ? null : reference.get();
+        return activity != null && activity.hasWindowFocus();
+    }
+
+    static String notificationPermission(Context context) {
         AlarmManager manager =
             (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         NotificationManager notifications =
@@ -98,6 +113,16 @@ public final class Alarms {
         if (Build.VERSION.SDK_INT >= 24 && !notifications.areNotificationsEnabled()) {
             return "notifications-disabled";
         }
+        return null;
+    }
+
+    private String permission() {
+        String reason = notificationPermission(context);
+        if (reason != null) {
+            return reason;
+        }
+        AlarmManager manager =
+            (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (Build.VERSION.SDK_INT >= 31 && !manager.canScheduleExactAlarms()) {
             return "exact-alarm-permission";
         }
@@ -105,7 +130,10 @@ public final class Alarms {
     }
 
     private String status() throws JSONException {
-        String reason = permission();
+        return status(permission());
+    }
+
+    private String status(String reason) throws JSONException {
         JSONObject reply = new JSONObject();
         reply.put("state", reason == null ? "ready" : "unavailable");
         if (reason != null) {
@@ -116,14 +144,18 @@ public final class Alarms {
     }
 
     private String authorize() throws JSONException {
-        String reason = permission();
+        return authorize(true);
+    }
+
+    private String authorize(boolean exact) throws JSONException {
+        String reason = exact ? permission() : notificationPermission(context);
         if (!"notifications-disabled".equals(reason)
             && !"exact-alarm-permission".equals(reason)) {
-            return status();
+            return status(reason);
         }
         Activity activity = window.get();
         if (activity == null || activity.isFinishing()) {
-            return status();
+            return status(reason);
         }
         activity.runOnUiThread(() -> {
             if (window.get() != activity || activity.isFinishing()) {
@@ -276,7 +308,7 @@ public final class Alarms {
     public void close() {
     }
 
-    private static String error(String name) {
+    static String error(String name) {
         JSONObject reply = new JSONObject();
         try {
             reply.put("state", "unavailable");

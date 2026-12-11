@@ -2,7 +2,7 @@
   "prepare": "zx_alarms_prepare",
   "android": {
     "sources": ["native.c"],
-    "java": ["java/Alarms.java", "java/AlarmReceiver.java", "java/BootReceiver.java"],
+    "java": ["java/Alarms.java", "java/DailyAlarms.java", "java/AlarmReceiver.java", "java/BootReceiver.java"],
     "permissions": [
       "android.permission.POST_NOTIFICATIONS",
       "android.permission.RECEIVE_BOOT_COMPLETED",

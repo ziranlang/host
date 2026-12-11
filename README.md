@@ -67,6 +67,20 @@ their dependency preparation; the app packager does not download or substitute
 host libraries. Generated `services.packages` belongs beside the other ignored
 service lists.
 
+## Android alarms
+
+The Android `alarms` provider accepts a daily rule with `op: "daily"`, `id`,
+`hour`, `minute`, `availableAfter` (epoch milliseconds), `title` and `text`.
+It persists one local-time rule per ID. `suppressOnOpen` skips dates marked
+with `daily-opened`, and `opened` can mark the date in the same call that
+creates the rule. `suppressWhenFocused` suppresses delivery while the app
+window has focus. `daily-cancel` removes just the rule with the supplied ID.
+`daily-status` and `daily-authorize` report or request notification permission.
+Register `AlarmReceiver` and `BootReceiver` in the manifest. Subscribe the
+latter to boot, time changes, time-zone changes and package replacement to
+re-arm the persisted daily rules. One-shot alarms retain their existing
+exact-alarm permission and request format.
+
 The `host` entry exports `service(name)` and `valueService(name)` through
 thin C native bindings. These bind providers already registered by an embedding
 host, including names chosen at runtime. They do not select or link providers:

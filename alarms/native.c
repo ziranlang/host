@@ -1,12 +1,9 @@
 /* Reminder scheduling host service.
 
-   One native service named "alarms" carries one-shot reminder envelopes
-   ({id,at,title,text} schedules and {id} cancels). The Android provider
-   forwards them to the Alarms Java helper, which owns AlarmManager alarms,
-   persisted specifications and notification delivery through the package's
-   own receivers. POSIX targets have no descriptor for this name, so the
-   service reports unavailable there; there is no standalone backend and no
-   fake readiness. */
+   The Android provider forwards one-shot and daily calendar requests to
+   Alarms, which owns AlarmManager alarms, persisted specifications and
+   notification delivery through the package's receivers. Other hosts have
+   no provider for this name. */
 
 #include "../../host/android.h"
 

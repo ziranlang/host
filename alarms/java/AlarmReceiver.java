@@ -17,7 +17,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         synchronized (Alarms.class) {
-            receive(context, intent);
+            if (DailyAlarms.ACTION.equals(intent.getAction())) {
+                DailyAlarms.receive(context, intent);
+            } else if (Alarms.ACTION.equals(intent.getAction())) {
+                receive(context, intent);
+            }
         }
     }
 
@@ -58,10 +62,10 @@ public final class AlarmReceiver extends BroadcastReceiver {
         } catch (Exception failure) {
             // The fired specification stays until the next sync cleans it.
         }
-        notify(context, fired);
+        notify(context, fired, false);
     }
 
-    private static void notify(Context context, JSONObject spec) {
+    static void notify(Context context, JSONObject spec, boolean openApp) {
         NotificationManager manager = (NotificationManager) context.getSystemService(
             Context.NOTIFICATION_SERVICE);
         if (manager == null) {
@@ -73,25 +77,31 @@ public final class AlarmReceiver extends BroadcastReceiver {
         if (icon == 0) {
             icon = android.R.drawable.ic_dialog_info;
         }
-        Notification notification;
+        Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL, CHANNEL, NotificationManager.IMPORTANCE_DEFAULT);
             manager.createNotificationChannel(channel);
-            notification = new Notification.Builder(context, CHANNEL)
-                               .setSmallIcon(icon)
-                               .setContentTitle(title)
-                               .setContentText(text)
-                               .setAutoCancel(true)
-                               .build();
+            builder = new Notification.Builder(context, CHANNEL);
         } else {
-            notification = new Notification.Builder(context)
-                               .setSmallIcon(icon)
-                               .setContentTitle(title)
-                               .setContentText(text)
-                               .setAutoCancel(true)
-                               .getNotification();
+            builder = new Notification.Builder(context);
         }
-        manager.notify(spec.optInt("rc", 0), notification);
+        int request = spec.optInt("rc", 0);
+        if (openApp) {
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(
+                context.getPackageName());
+            if (launch != null) {
+                builder.setContentIntent(
+                    android.app.PendingIntent.getActivity(context, request, launch,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                            | android.app.PendingIntent.FLAG_IMMUTABLE));
+            }
+        }
+        manager.notify(request,
+            builder.setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .build());
     }
 }

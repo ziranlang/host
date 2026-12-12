@@ -19,6 +19,7 @@
       "gamepad.h",
       "channel.h",
       "controller.h",
+      "power_supply.h",
       "services.c",
       "services.h"
     ],

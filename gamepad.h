@@ -16,6 +16,8 @@ typedef struct {
 } ZxPadMapping;
 
 int zx_pad_control(const char *name);
+const char *zx_pad_direction(int hat);
+const char *zx_pad_control_name(int id);
 int zx_pad_hat(const char *direction);
 int zx_pad_init(ZxPadMapping *, const char *guid, const char *name);
 int zx_pad_bind(ZxPadMapping *, int control, ZxPadInput input);

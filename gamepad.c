@@ -36,6 +36,14 @@ int zx_pad_control(const char *name) {
   return -1;
 }
 
+const char *zx_pad_direction(int hat) {
+  return hat >= 0 && hat < 13 && directions[hat] ? directions[hat] : "";
+}
+
+const char *zx_pad_control_name(int id) {
+  return id >= 0 && id < ZX_PAD_CONTROLS ? controls[id] : "";
+}
+
 int zx_pad_hat(const char *name) {
   for (int i = 0; i < 13; i++) {
     if (directions[i] && !strcmp(directions[i], name)) {

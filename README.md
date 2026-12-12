@@ -90,3 +90,11 @@ host, including names chosen at runtime. They do not select or link providers:
 import a provider's own module to declare that build dependency. The direct
 `ziran/host` compiler bindings continue to require literal names for static
 provider discovery.
+
+## Controller mappings
+
+`gamepad.h` exposes standalone C functions for parsing and writing SDL-style
+controller bindings. Initialize a `ZxPadMapping` with `zx_pad_init` or `zx_pad_parse`.
+Use `zx_pad_bind` to change a binding and `zx_pad_read` to sample caller-owned
+axis, button and hat arrays. Indices in this API are zero-based. Device polling
+and mapping storage belong to the caller.

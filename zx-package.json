@@ -16,6 +16,7 @@
       "c_service.c",
       "c_service.h",
       "c_service_wasm.c",
+      "gamepad.h",
       "services.c",
       "services.h"
     ],

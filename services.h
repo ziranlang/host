@@ -9,4 +9,6 @@ void zx_register_service_flush(ZxRuntime *, const char *, void (*)(void *));
    explicitly register this contract and own any cross-runtime transfer. */
 void zx_register_value_service(ZxRuntime *, const char *, ZxServiceCall, void *,
                                void (*)(void *));
+/* Runs a function on the calling thread's own stack, outside any fiber. */
+void zx_call_on_thread_stack(void (*)(void *), void *);
 #endif

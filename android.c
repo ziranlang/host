@@ -15,11 +15,21 @@ static JNIEnv *environment(ZxJavaService *h, int *attached) {
   return env;
 }
 
-ZxValue zx_java_call(ZxRuntime *r, ZxJavaService *h, ZxValue request) {
+typedef struct {
+  ZxRuntime *runtime;
+  ZxJavaService *service;
+  ZxValue request, reply;
+} JavaCall;
+
+static void java_call(void *argument) {
+  JavaCall *call = argument;
+  ZxRuntime *r = call->runtime;
+  ZxJavaService *h = call->service;
+  ZxValue request = call->request;
   int attached;
   JNIEnv *env = environment(h, &attached);
   if (!env) {
-    return zx_void();
+    return;
   }
   jstring input =
       (*env)->NewString(env, request.heap->text, (jsize)request.heap->length);
@@ -48,7 +58,15 @@ ZxValue zx_java_call(ZxRuntime *r, ZxJavaService *h, ZxValue request) {
   if (attached) {
     (*h->vm)->DetachCurrentThread(h->vm);
   }
-  return reply;
+  call->reply = reply;
+}
+
+/* The Java runtime throws StackOverflowError for calls made on a fiber stack,
+   as from an async function, so every call runs on the thread's own stack. */
+ZxValue zx_java_call(ZxRuntime *r, ZxJavaService *h, ZxValue request) {
+  JavaCall call = {r, h, request, zx_void()};
+  zx_call_on_thread_stack(java_call, &call);
+  return call.reply;
 }
 
 void zx_java_dispose(void *state) {

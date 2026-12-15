@@ -12,8 +12,7 @@ typedef struct Service {
   void (*flush)(void *);
 } Service;
 
-static ZxValue dispatch_service(ZxRuntime *r, ZxValue name, ZxValue request,
-                                int values) {
+static Service *lookup_service(ZxRuntime *r, ZxValue name, int values) {
   for (Service *s = r->service_host; s; s = s->next) {
     size_t n = strlen(s->name);
     if (s->values != values || n != name.heap->length) {
@@ -24,10 +23,20 @@ static ZxValue dispatch_service(ZxRuntime *r, ZxValue name, ZxValue request,
       i++;
     }
     if (i == n) {
-      return s->call(r, s->state, request);
+      return s;
     }
   }
-  return zx_void();
+  return NULL;
+}
+
+int zx_has_service(ZxRuntime *r, ZxValue name, int values) {
+  return name.type == ZX_STRING && lookup_service(r, name, values) != NULL;
+}
+
+static ZxValue dispatch_service(ZxRuntime *r, ZxValue name, ZxValue request,
+                                int values) {
+  Service *s = lookup_service(r, name, values);
+  return s ? s->call(r, s->state, request) : zx_void();
 }
 
 static ZxValue dispatch(ZxRuntime *r, ZxValue name, ZxValue request) {

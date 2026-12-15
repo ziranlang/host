@@ -2,6 +2,8 @@
 #define ZIRAN_HOST_SERVICES_H
 #include "zx/runtime.h"
 typedef ZxValue (*ZxServiceCall)(ZxRuntime *, void *, ZxValue);
+/* Check a declared binding without invoking the service. */
+int zx_has_service(ZxRuntime *, ZxValue name, int values);
 void zx_register_service(ZxRuntime *, const char *, ZxServiceCall, void *,
                          void (*)(void *));
 void zx_register_service_flush(ZxRuntime *, const char *, void (*)(void *));

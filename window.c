@@ -14,6 +14,7 @@ typedef struct {
   SDL_Window *window;
   SDL_Cursor *cursor;
   int video, prior_cursor, cursor_index;
+  int normal_x, normal_y, left, top;
 } WindowHost;
 
 static void close_display(WindowHost *h) {
@@ -234,6 +235,13 @@ static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
     switch (e.type) {
     case SDL_WINDOWEVENT:
       switch (e.window.event) {
+      case SDL_WINDOWEVENT_MINIMIZED:
+      case SDL_WINDOWEVENT_MAXIMIZED:
+      case SDL_WINDOWEVENT_RESTORED:
+        type = 11;
+        x = e.window.event == SDL_WINDOWEVENT_MINIMIZED;
+        y = e.window.event == SDL_WINDOWEVENT_MAXIMIZED;
+        break;
       case SDL_WINDOWEVENT_CLOSE:
         type = 1;
         break;
@@ -378,6 +386,16 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "focus")) {
     SDL_RaiseWindow(window);
     return zx_boolean(!SDL_SetWindowInputFocus(window));
+  } else if (!strcmp(op, "mapped")) {
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11) {
+      XWindowAttributes attrs;
+      if (XGetWindowAttributes(info.info.x11.display, info.info.x11.window, &attrs)) {
+        return zx_number(attrs.map_state == IsViewable);
+      }
+    }
+    return zx_void();
   } else if (!strcmp(op, "maximize")) {
     SDL_MaximizeWindow(window);
   } else if (!strcmp(op, "minimize")) {
@@ -397,10 +415,24 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "topmost")) {
     SDL_SetWindowAlwaysOnTop(window, x ? SDL_TRUE : SDL_FALSE);
   } else if (!strcmp(op, "fullscreen")) {
-    return zx_boolean(
-        !SDL_SetWindowFullscreen(window, x == 2 ? SDL_WINDOW_FULLSCREEN_DESKTOP
-                                         : x    ? SDL_WINDOW_FULLSCREEN
-                                                : 0));
+    int active = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+    if (!active && x) {
+      SDL_GetWindowPosition(window, &h->normal_x, &h->normal_y);
+      SDL_GetWindowBordersSize(window, &h->top, &h->left, NULL, NULL);
+    }
+    Uint32 mode = x == 2 ? SDL_WINDOW_FULLSCREEN_DESKTOP
+                  : x    ? SDL_WINDOW_FULLSCREEN
+                         : 0;
+    if (SDL_SetWindowFullscreen(window, mode)) {
+      return zx_boolean(0);
+    }
+    if (active && !x) {
+      /* A reparenting X11 manager can offset the client by the new frame. */
+      int left = 0, top = 0;
+      SDL_GetWindowBordersSize(window, &top, &left, NULL, NULL);
+      SDL_SetWindowPosition(window, h->normal_x + left - h->left,
+                            h->normal_y + top - h->top);
+    }
   } else if (!strcmp(op, "opacity")) {
     return zx_boolean(!SDL_SetWindowOpacity(window, x / 1000.0f));
   } else if (!strcmp(op, "cursorVisible")) {

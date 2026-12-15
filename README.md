@@ -123,9 +123,19 @@ returns the active system cursor index when available. Use `getPosition`,
 pixels, size in millimetres, refresh rate and name. The browser reports only
 available fields. Unsupported operations return `undefined`.
 
+`maximize` expands a resizable window or canvas. `minimize` removes it from
+view and `restore` returns it to its prior layout. `mapped` reports whether the
+X11 client or canvas is visible. `fullscreen` takes 0 for windowed, 1 for
+fullscreen or 2 for borderless desktop mode. In a browser, both requests use
+the Fullscreen API and require user activation. `fullscreenPending` stays true
+until the browser grants or rejects the request. Yield before polling events.
+
 `event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
 close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),
-USB keyboard usage (7), wheel (8), pointer lock lost (9) and file drop (10).
+USB keyboard usage (7), wheel (8), pointer lock lost (9), file drop (10),
+window state (11) and browser fullscreen state (12). A window state event
+reports `[11, minimized, maximized]`. The browser reports `[12, mode, 0]`
+when the fullscreen element changes or a request fails.
 File drops arrive as a start `[10, 0, 0]`, one `[10, 1, path]` per file and a
 finish `[10, 2, 0]`. Linux supplies paths and browsers expose file names only.
 Button numbers start at zero. Key states are up (0), down (1) and repeat (2).

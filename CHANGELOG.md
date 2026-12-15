@@ -7,6 +7,8 @@
   explicitly on Linux. Support multiple X11 window icons and browser favicons.
   Report the current SDL or CSS cursor shape through `getCursor`.
   Deliver ordered file drop events from SDL and browser canvases.
+  Report minimize, maximize and restore events. Preserve the client position
+  after fullscreen on X11 and report browser fullscreen changes asynchronously.
 
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
 

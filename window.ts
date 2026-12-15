@@ -82,9 +82,18 @@ export async function prepare() {
   let layout: Map<string, string> | undefined;
   let observer: ResizeObserver | undefined;
   let title = "";
+  let normal:
+    | Pick<
+        CSSStyleDeclaration,
+        "position" | "left" | "top" | "width" | "height" | "resize"
+      >
+    | undefined;
   let cursor = "default";
   let hidden = false;
   let lockRequested = false;
+  let fullscreenPending = false;
+  let fullscreenMode = 0;
+  let requestedMode = 0;
   let listeners: AbortController | undefined;
   const events: [number, number, number | string[]][] = [];
   let drop: string[] | undefined;
@@ -183,11 +192,26 @@ export async function prepare() {
     }
     clearIcons();
     lockRequested = false;
+    fullscreenPending = false;
+    fullscreenMode = requestedMode = 0;
     view = undefined;
+    normal = undefined;
     events.length = 0;
     drop = undefined;
     cursor = "default";
     hidden = false;
+  }
+  function resize(node: HTMLCanvasElement) {
+    const { clientWidth, clientHeight } = node;
+    if (
+      clientWidth &&
+      clientHeight &&
+      (node.width !== clientWidth || node.height !== clientHeight)
+    ) {
+      node.width = clientWidth;
+      node.height = clientHeight;
+      queue(2, clientWidth, clientHeight);
+    }
   }
   function open(width: number, height: number, name: string) {
     const node = document.createElement("canvas");
@@ -269,17 +293,21 @@ export async function prepare() {
       },
       options
     );
-    observer = new ResizeObserver(() => {
-      if (
-        node.clientWidth &&
-        node.clientHeight &&
-        (node.width !== node.clientWidth || node.height !== node.clientHeight)
-      ) {
-        node.width = node.clientWidth;
-        node.height = node.clientHeight;
-        queue(2, node.width, node.height);
-      }
-    });
+    document.addEventListener(
+      "fullscreenchange",
+      () => {
+        const active = document.fullscreenElement === node;
+        if (Boolean(fullscreenMode) === active) {
+          return;
+        }
+        fullscreenMode = active ? requestedMode || 1 : 0;
+        fullscreenPending = false;
+        resize(node);
+        queue(12, fullscreenMode);
+      },
+      options
+    );
+    observer = new ResizeObserver(() => resize(node));
     observer.observe(node);
     node.focus();
     view = node;
@@ -373,6 +401,93 @@ export async function prepare() {
         case "visible":
           style.visibility = x ? "visible" : "hidden";
           break;
+        case "fullscreenPending":
+          return fullscreenPending;
+        case "fullscreen": {
+          if (
+            fullscreenPending ||
+            !document.fullscreenEnabled ||
+            (x !== 0 && x !== 1 && x !== 2)
+          ) {
+            return false;
+          }
+          const target = view;
+          const active = document.fullscreenElement === target;
+          if (active && x && x !== fullscreenMode) {
+            fullscreenMode = x;
+            queue(12, x);
+            return;
+          }
+          if (active === Boolean(x)) {
+            return false;
+          }
+          // Preserve the normal layout while the drawing buffer follows the
+          // fullscreen element. The result arrives through fullscreenchange.
+          if (x) {
+            style.width ||= target.width + "px";
+            style.height ||= target.height + "px";
+          }
+          fullscreenPending = true;
+          requestedMode = x;
+          const transition = x
+            ? target.requestFullscreen({ navigationUI: "hide" })
+            : document.exitFullscreen();
+          void transition.catch(() => {
+            if (target === view) {
+              fullscreenPending = false;
+              queue(12, fullscreenMode);
+            }
+          });
+          return;
+        }
+        case "mapped":
+          return Number(
+            view.getClientRects().length > 0 &&
+              getComputedStyle(view).visibility === "visible"
+          );
+        case "maximize": {
+          if (style.resize !== "both" && !normal) {
+            return false;
+          }
+          if (!normal) {
+            const { position, left, top, resize } = style;
+            normal = {
+              position,
+              left,
+              top,
+              resize,
+              width: view.width + "px",
+              height: view.height + "px"
+            };
+          }
+          Object.assign(style, {
+            display: "block",
+            position: "fixed",
+            left: "0px",
+            top: "0px",
+            width: "100vw",
+            height: "100vh",
+            resize: "none"
+          });
+          resize(view);
+          queue(11, 0, 1);
+          break;
+        }
+        case "minimize":
+          style.display = "none";
+          queue(11, 1, 0);
+          break;
+        case "restore": {
+          const minimized = style.display === "none";
+          style.display = "block";
+          if (!minimized && normal) {
+            Object.assign(style, normal);
+            normal = undefined;
+          }
+          resize(view);
+          queue(11, 0, Number(Boolean(normal)));
+          break;
+        }
         case "focus":
           view.focus();
           break;

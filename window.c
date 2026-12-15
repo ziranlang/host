@@ -1,6 +1,7 @@
 /* Optional software framebuffer presentation and input for ZX applications.
  * The provider owns the native window. The caller owns the RGBA pixels. */
 #include "services.h"
+#include "zx/numeric_views.h"
 #include <SDL.h>
 #define ZX_PAD_HEADER_ONLY
 #include "controller.h"
@@ -169,6 +170,116 @@ static ZxValue window_icons(ZxRuntime *r, SDL_Window *window, int index,
 invalid:
   free(words);
   return zx_boolean(0);
+}
+
+/* Request only the encoded bytes. An isolated requestor prevents a clipboard
+ * transfer from consuming window input or accepting an old reply on timeout. */
+static ZxValue clipboard_png(ZxRuntime *r, SDL_Window *window) {
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_X11) {
+    return zx_void();
+  }
+  Display *d = XOpenDisplay(DisplayString(info.info.x11.display));
+  if (!d) {
+    return zx_void();
+  }
+  Atom selection = XInternAtom(d, "CLIPBOARD", False);
+  if (XGetSelectionOwner(d, selection) == None) {
+    XCloseDisplay(d);
+    return zx_void();
+  }
+  Window requestor = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0);
+  Atom target = XInternAtom(d, "image/png", False);
+  Atom property = XInternAtom(d, "ZX_CLIPBOARD_DATA", False);
+  Atom incr = XInternAtom(d, "INCR", False);
+  XSelectInput(d, requestor, PropertyChangeMask);
+  XConvertSelection(d, selection, target, property, requestor, CurrentTime);
+  XFlush(d);
+
+  enum { limit = 16 * 1024 * 1024 };
+
+  size_t size = 0, capacity = 0;
+  unsigned char *bytes = NULL;
+  ZxValue result = zx_void();
+  int incremental = 0;
+  Uint32 started = SDL_GetTicks();
+  while (SDL_GetTicks() - started < 1000) {
+    if (!XPending(d)) {
+      SDL_Delay(1);
+      continue;
+    }
+    XEvent event;
+    XNextEvent(d, &event);
+    if (!incremental) {
+      if (event.type != SelectionNotify || event.xselection.requestor != requestor ||
+          event.xselection.selection != selection ||
+          event.xselection.target != target) {
+        continue;
+      }
+      if (event.xselection.property != property) {
+        break;
+      }
+    } else if (event.type != PropertyNotify || event.xproperty.window != requestor ||
+               event.xproperty.atom != property ||
+               event.xproperty.state != PropertyNewValue) {
+      continue;
+    }
+    Atom type = None;
+    int format = 0;
+    unsigned long length = 0, after = 0;
+    unsigned char *part = NULL;
+    int status =
+        XGetWindowProperty(d, requestor, property, 0, limit / 4, True, AnyPropertyType,
+                           &type, &format, &length, &after, &part);
+    if (status != Success || after || !part) {
+      XFree(part);
+      break;
+    }
+    if (!incremental && type == incr && format == 32 && length == 1) {
+      unsigned long minimum = *(unsigned long *)part;
+      XFree(part);
+      if (minimum > limit) {
+        break;
+      }
+      incremental = 1;
+      continue;
+    }
+    if (type != target || format != 8 || length > limit - size) {
+      XFree(part);
+      break;
+    }
+    if (size + length > capacity) {
+      capacity = capacity ? 2 * capacity : 4096;
+      if (capacity < size + length) {
+        capacity = size + length;
+      }
+      if (capacity > limit) {
+        capacity = limit;
+      }
+      unsigned char *next = realloc(bytes, capacity);
+      if (!next) {
+        XFree(part);
+        break;
+      }
+      bytes = next;
+    }
+    if (length) {
+      memcpy(bytes + size, part, length);
+      size += length;
+    }
+    XFree(part);
+    if (!incremental || !length) {
+      if (size) {
+        result = zx_numeric_array(r, ZX_TA_U8, bytes, size);
+      }
+      break;
+    }
+  }
+  free(bytes);
+  XDestroyWindow(d, requestor);
+  XCloseDisplay(d);
+  return result;
 }
 
 static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
@@ -378,7 +489,9 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     h->window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                  x, y, SDL_WINDOW_SHOWN);
     free(title);
-    if (!h->window) {
+    // SDL may recreate the X11 window the first time it allocates the
+    // framebuffer. Finish that transition before clients can borrow its ID.
+    if (!h->window || !SDL_GetWindowSurface(h->window)) {
       close_display(h);
     }
     return zx_boolean(h->window != NULL);
@@ -409,6 +522,8 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
       return zx_number(info.info.x11.window);
     }
     return zx_void();
+  } else if (!strcmp(op, "clipboardPNG")) {
+    return clipboard_png(r, window);
   } else if (!strcmp(op, "clipboardRead")) {
     SDL_ClearError();
     char *text = SDL_GetClipboardText();

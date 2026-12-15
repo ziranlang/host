@@ -121,8 +121,13 @@ page through SDL or `window.open` with no opener or referrer. Browser popup
 policies apply. `close` releases the window.
 
 `x11Window` returns the current X11 window ID as a number. Other display
-systems have no XID. `clipboardRead` returns UTF-8 text through SDL or
-`undefined` on error. Browser clipboard reads require an asynchronous API.
+systems have no XID. `clipboardPNG` requests `image/png` from the X11 clipboard
+and returns a `Uint8Array`. Direct and incremental transfers have a one-second
+deadline and a 16 MiB limit. An unavailable or incomplete transfer returns
+`undefined`. The caller decodes the bytes.
+
+`clipboardRead` returns UTF-8 text through SDL or `undefined` on error.
+Browser clipboard reads require an asynchronous API.
 `clipboardWrite` accepts a string. SDL returns a boolean. In a secure browser
 context a submitted write returns `undefined` and a rejection is logged to
 the console. A missing write API or invalid argument returns `false`.
@@ -138,9 +143,7 @@ labels and multiple displays. The provider never prompts for it.
 `visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
 `cursorVisible` and `cursorLocked` act on the current window. `getCursor`
 returns the active system cursor index when available. Use `getPosition`,
-`getTitle` and `scale` for queries. A monitor record has its origin, size in
-pixels, size in millimetres, refresh rate and name. The browser reports only
-available fields. Unsupported operations return `undefined`.
+`getTitle` and `scale` for queries. Unsupported operations return `undefined`.
 
 `maximize` expands a resizable window or canvas. `minimize` removes it from
 view and `restore` returns it to its prior layout. `mapped` reports whether the

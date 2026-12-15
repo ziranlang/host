@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Allocate the software framebuffer before exposing the X11 window ID so the
+  first drawing operation preserves that ID. Read binary PNG selections from
+  X11 clipboard owners, including incremental transfers.
+
 - Present software framebuffers and receive window, keyboard and mouse events
   through the optional Linux and browser window service. Request input focus
   explicitly on Linux. Support multiple X11 window icons and browser favicons.

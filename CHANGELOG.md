@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Send controller vibration requests through the SDL joystick and browser
+  Gamepad APIs. Reject invalid parameters and unavailable devices.
+
 - Allocate the software framebuffer before exposing the X11 window ID so the
   first drawing operation preserves that ID. Read binary PNG selections from
   X11 clipboard owners, including incremental transfers.

@@ -496,6 +496,24 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     return zx_boolean(h->window != NULL);
   }
+  if (!strcmp(op, "gamepadVibrate")) {
+    if (!window || x < 0 || x >= 4 || data.type != ZX_ARRAY || data.heap->length != 3) {
+      return zx_boolean(0);
+    }
+    ZxController *pad = &h->pads[x];
+    if (!pad->connected || !pad->rumble || pad->instance != zx_controller_instance(x)) {
+      return zx_boolean(0);
+    }
+    const ZxValue *args = data.heap->items;
+    for (int i = 0; i < 3; i++) {
+      if (args[i].type != ZX_NUMBER ||
+          !(args[i].number >= 0 && args[i].number <= (i == 2 ? UINT32_MAX : 1))) {
+        return zx_boolean(0);
+      }
+    }
+    return zx_boolean(zx_controller_vibrate(pad, args[0].number, args[1].number,
+                                            (unsigned)args[2].number));
+  }
   if (!strcmp(op, "gamepadPlatform")) {
     return zx_utf8(r, SDL_GetPlatform());
   }

@@ -1,46 +1,50 @@
 // The application draws into an RGBA framebuffer. The browser provides only
 // presentation, window geometry and the queue of device events.
-function gamepads() {
+function connectedGamepads() {
   if (!navigator.getGamepads) {
     return;
   }
-  let pads;
   try {
-    pads = navigator.getGamepads();
+    return navigator.getGamepads();
   } catch (error) {
     if (error instanceof DOMException && error.name === "SecurityError") {
       return;
     }
     throw error;
   }
-  return pads.slice(0, 4).map((pad) => {
-    if (!pad?.connected) {
-      return;
-    }
-    const usb = /Vendor: ([0-9a-f]{4}) Product: ([0-9a-f]{4})/i.exec(pad.id);
-    const little = (word: string) => (word.slice(2) + word.slice(0, 2)).toLowerCase();
-    // The Gamepad API exposes neither bus nor firmware version. Accept USB
-    // database records with an unspecified version when both IDs are public.
-    const guid = usb
-      ? `03000000${little(usb[1])}0000${little(usb[2])}000000000000`
-      : "";
-    const axes = pad.axes.slice(0, 64);
-    const buttons = pad.buttons.slice(0, 256).map((button) => Number(button.pressed));
-    const bindings: number[] = [];
-    if (pad.mapping === "standard" && axes.length >= 4 && buttons.length >= 16) {
-      for (let i = 0; i < 4; i++) {
-        bindings.push(1, i, 0);
+}
+
+function gamepads() {
+  return connectedGamepads()
+    ?.slice(0, 4)
+    .map((pad) => {
+      if (!pad?.connected) {
+        return;
       }
-      for (const i of [6, 7]) {
-        bindings.push(1, axes.length, 0);
-        axes.push(pad.buttons[i].value * 2 - 1);
+      const usb = /Vendor: ([0-9a-f]{4}) Product: ([0-9a-f]{4})/i.exec(pad.id);
+      const little = (word: string) => (word.slice(2) + word.slice(0, 2)).toLowerCase();
+      // The Gamepad API exposes neither bus nor firmware version. Accept USB
+      // database records with an unspecified version when both IDs are public.
+      const guid = usb
+        ? `03000000${little(usb[1])}0000${little(usb[2])}000000000000`
+        : "";
+      const axes = pad.axes.slice(0, 64);
+      const buttons = pad.buttons.slice(0, 256).map((button) => Number(button.pressed));
+      const bindings: number[] = [];
+      if (pad.mapping === "standard" && axes.length >= 4 && buttons.length >= 16) {
+        for (let i = 0; i < 4; i++) {
+          bindings.push(1, i, 0);
+        }
+        for (const i of [6, 7]) {
+          bindings.push(1, axes.length, 0);
+          axes.push(pad.buttons[i].value * 2 - 1);
+        }
+        for (const i of [0, 1, 2, 3, 8, 16, 9, 10, 11, 4, 5, 12, 13, 14, 15]) {
+          bindings.push(i < buttons.length ? 2 : 0, i, 0);
+        }
       }
-      for (const i of [0, 1, 2, 3, 8, 16, 9, 10, 11, 4, 5, 12, 13, 14, 15]) {
-        bindings.push(i < buttons.length ? 2 : 0, i, 0);
-      }
-    }
-    return [pad.id, guid, axes, buttons, [], bindings];
-  });
+      return [pad.id, guid, axes, buttons, [], bindings];
+    });
 }
 
 const codes = [
@@ -419,6 +423,38 @@ export async function prepare() {
             console.warn("Could not write clipboard text", error);
           });
           return;
+        case "gamepadVibrate": {
+          if (x < 0 || x >= 4 || !Array.isArray(data) || data.length !== 3) {
+            return false;
+          }
+          const [strongMagnitude, weakMagnitude, duration] = data;
+          if (
+            !Number.isFinite(strongMagnitude) ||
+            strongMagnitude < 0 ||
+            strongMagnitude > 1 ||
+            !Number.isFinite(weakMagnitude) ||
+            weakMagnitude < 0 ||
+            weakMagnitude > 1 ||
+            !Number.isFinite(duration) ||
+            duration < 0 ||
+            duration > 0xffffffff
+          ) {
+            return false;
+          }
+          const pad = connectedGamepads()?.[x];
+          if (!pad?.connected || !pad.vibrationActuator?.playEffect) {
+            return false;
+          }
+          pad.vibrationActuator
+            .playEffect("dual-rumble", {
+              startDelay: 0,
+              duration,
+              strongMagnitude,
+              weakMagnitude
+            })
+            .catch((error) => console.warn("Could not start gamepad vibration", error));
+          return;
+        }
         case "gamepads":
           return gamepads();
         case "close":

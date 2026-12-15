@@ -162,6 +162,12 @@ Without these IDs the GUID is empty. On standard browser controllers the last
 two axes hold the two analog triggers in the range −1 to 1. Disconnects and
 browser permissions can make a slot unavailable.
 
+`gamepadVibrate` takes a connected slot in `x`, zero in `y` and
+`[strongMagnitude, weakMagnitude, durationMilliseconds]` as data. Both
+magnitudes range from 0 to 1. SDL returns a boolean. In browsers the request
+returns `false` for invalid input or an unavailable actuator. A submitted
+`dual-rumble` effect completes asynchronously. Rejections appear in the console.
+
 `event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
 close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),
 USB keyboard usage (7), wheel (8), pointer lock lost (9), file drop (10),

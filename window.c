@@ -2,6 +2,9 @@
  * The provider owns the native window. The caller owns the RGBA pixels. */
 #include "services.h"
 #include <SDL.h>
+#define ZX_PAD_HEADER_ONLY
+#include "controller.h"
+#undef ZX_PAD_HEADER_ONLY
 #include <SDL_syswm.h>
 #include <X11/Xatom.h>
 #include <X11/extensions/Xrandr.h>
@@ -12,6 +15,8 @@
 
 typedef struct {
   SDL_Window *window;
+  int joysticks;
+  ZxController pads[4];
   SDL_Cursor *cursor;
   int video, prior_cursor, cursor_index;
   int normal_x, normal_y, left, top;
@@ -24,6 +29,12 @@ static void close_display(WindowHost *h) {
     SDL_SetCursor(SDL_GetDefaultCursor());
     SDL_FreeCursor(h->cursor);
     SDL_DestroyWindow(h->window);
+  }
+  if (h->joysticks) {
+    for (int i = 0; i < 4; i++) {
+      zx_controller_close(&h->pads[i]);
+    }
+    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
   }
   if (h->video) {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -297,6 +308,62 @@ static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
   return zx_void();
 }
 
+/* The caller owns mappings. Only discovery and raw device I/O live here. */
+static ZxValue gamepads(ZxRuntime *r, WindowHost *h) {
+  if (!h->joysticks) {
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+      return zx_void();
+    }
+    h->joysticks = 1;
+  }
+  SDL_JoystickUpdate();
+  int count = zx_controller_limit(SDL_NumJoysticks(), 4);
+  ZxValue result[4] = {0};
+  for (int i = 0; i < 4; i++) {
+    ZxController *pad = &h->pads[i];
+    if (pad->connected && (i >= count || pad->instance != zx_controller_instance(i) ||
+                           !zx_controller_update(pad))) {
+      zx_controller_close(pad);
+      *pad = (ZxController){0};
+    }
+    if (i >= count) {
+      continue;
+    }
+    if (!pad->connected && !zx_controller_open(pad, i)) {
+      zx_controller_close(pad);
+      *pad = (ZxController){0};
+      result[i] = zx_void();
+      continue;
+    }
+    ZxValue data[256];
+    ZxValue fields[6] = {zx_utf8(r, pad->name), zx_utf8(r, pad->guid)};
+    for (unsigned j = 0; j < pad->axes; j++) {
+      data[j] = zx_number(pad->state.axes[j]);
+    }
+    fields[2] = zx_array(r, data, pad->axes);
+    for (unsigned j = 0; j < pad->buttons; j++) {
+      data[j] = zx_number(pad->state.buttons[j]);
+    }
+    fields[3] = zx_array(r, data, pad->buttons);
+    for (unsigned j = 0; j < pad->hats; j++) {
+      data[j] = zx_number(pad->state.hats[j]);
+    }
+    fields[4] = zx_array(r, data, pad->hats);
+    int n = 0;
+    if (pad->standard.guid[0]) {
+      for (int j = 0; j < ZX_PAD_CONTROLS; j++) {
+        ZxPadInput input = pad->standard.inputs[j];
+        data[n++] = zx_number(input.type);
+        data[n++] = zx_number(input.index);
+        data[n++] = zx_number(input.hat);
+      }
+    }
+    fields[5] = zx_array(r, data, n);
+    result[i] = zx_array(r, fields, 6);
+  }
+  return zx_array(r, result, count);
+}
+
 static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                         ZxValue data) {
   SDL_Window *window = h->window;
@@ -316,6 +383,12 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     return zx_boolean(h->window != NULL);
   }
+  if (!strcmp(op, "gamepadPlatform")) {
+    return zx_utf8(r, SDL_GetPlatform());
+  }
+  if (!strcmp(op, "gamepads") && window) {
+    return gamepads(r, h);
+  }
   if (!strcmp(op, "openURL") && data.type == ZX_STRING) {
     char *url = zx_to_utf8(r, data);
     int web = url && (!SDL_strncasecmp(url, "https://", 8) ||
@@ -329,6 +402,24 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   }
   if (!strcmp(op, "close")) {
     close_display(h);
+  } else if (!strcmp(op, "x11Window")) {
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11) {
+      return zx_number(info.info.x11.window);
+    }
+    return zx_void();
+  } else if (!strcmp(op, "clipboardRead")) {
+    SDL_ClearError();
+    char *text = SDL_GetClipboardText();
+    ZxValue value = text && !*SDL_GetError() ? zx_utf8(r, text) : zx_void();
+    SDL_free(text);
+    return value;
+  } else if (!strcmp(op, "clipboardWrite") && data.type == ZX_STRING) {
+    char *text = zx_to_utf8(r, data);
+    int ok = text && !SDL_SetClipboardText(text);
+    free(text);
+    return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
   } else if (!strcmp(op, "icons")) {

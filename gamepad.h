@@ -15,6 +15,11 @@ typedef struct {
   ZxPadInput inputs[ZX_PAD_CONTROLS];
 } ZxPadMapping;
 
+#ifdef ZX_PAD_HEADER_ONLY
+#define ZX_PAD_API static inline
+#include "gamepad_impl.h"
+#undef ZX_PAD_API
+#else
 int zx_pad_control(const char *name);
 const char *zx_pad_direction(int hat);
 const char *zx_pad_control_name(int id);
@@ -26,4 +31,5 @@ size_t zx_pad_format(const ZxPadMapping *, char *text, size_t capacity);
 double zx_pad_read(const ZxPadMapping *, int control, const float *axes,
                    size_t axis_count, const uint8_t *buttons, size_t button_count,
                    const uint8_t *hats, size_t hat_count);
+#endif
 #endif

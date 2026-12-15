@@ -10,10 +10,15 @@
   Report minimize, maximize and restore events. Preserve the client position
   after fullscreen on X11 and report browser fullscreen changes asynchronously.
   Open HTTP and HTTPS links through SDL and the browser window service.
+  Read display names in browsers with Window Management permission. Write
+  clipboard text through SDL and the browser Clipboard API. Expose the X11
+  window ID and synchronous SDL clipboard text through the window service.
 
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
 
-- Expose a reusable C controller mapping codec and input sampler.
+- Expose a reusable C controller mapping codec and input sampler. Support
+  linked and header-only consumers. Read raw controller snapshots and standard
+  bindings from SDL and the browser Gamepad API through the window service.
 
 - Allow a service to register both its string and value ABI while preserving
   duplicate registration errors within each ABI.

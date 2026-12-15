@@ -18,6 +18,7 @@
       "c_service.h",
       "c_service_wasm.c",
       "gamepad.h",
+      "gamepad_impl.h",
       "channel.h",
       "controller.h",
       "power_supply.h",

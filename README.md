@@ -97,7 +97,9 @@ provider discovery.
 controller bindings. Initialize a `ZxPadMapping` with `zx_pad_init` or `zx_pad_parse`.
 Use `zx_pad_bind` to change a binding and `zx_pad_read` to sample caller-owned
 axis, button and hat arrays. Indices in this API are zero-based. Device polling
-and mapping storage belong to the caller.
+and mapping storage belong to the caller. Define `ZX_PAD_HEADER_ONLY` before
+including `gamepad.h` to compile the same codec directly into a portable C99
+program. Linked consumers can continue to use `gamepad.c`.
 
 ## Software window service
 
@@ -117,6 +119,21 @@ returns the installed dimensions. `pixel` reads a presented RGB sample.
 `openURL` takes an HTTP or HTTPS URL as data and requests a new browser
 page through SDL or `window.open` with no opener or referrer. Browser popup
 policies apply. `close` releases the window.
+
+`x11Window` returns the current X11 window ID as a number. Other display
+systems have no XID. `clipboardRead` returns UTF-8 text through SDL or
+`undefined` on error. Browser clipboard reads require an asynchronous API.
+`clipboardWrite` accepts a string. SDL returns a boolean. In a secure browser
+context a submitted write returns `undefined` and a rejection is logged to
+the console. A missing write API or invalid argument returns `false`.
+
+`monitorCount`, `monitorIndex` and `monitor` query the current display list.
+`monitor` takes a zero-based index and returns the left and top coordinates,
+width and height in pixels, physical width and height in millimetres, refresh
+rate in Hz and name. Browser screens lack physical dimensions and refresh
+rates. Window Management permission must already be granted at startup for
+labels and multiple displays. The provider never prompts for it.
+
 `position`, `size`, `minSize`, `maxSize`, `title`, `opacity` (thousandths),
 `visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
 `cursorVisible` and `cursorLocked` act on the current window. `getCursor`
@@ -131,6 +148,16 @@ X11 client or canvas is visible. `fullscreen` takes 0 for windowed, 1 for
 fullscreen or 2 for borderless desktop mode. In a browser, both requests use
 the Fullscreen API and require user activation. `fullscreenPending` stays true
 until the browser grants or rejects the request. Yield before polling events.
+
+`gamepadPlatform` identifies the mapping platform (`Linux` or `Web`).
+`gamepads` samples up to four connected slots. Each available record contains
+`[name, guid, axes, buttons, hats, bindings]`. Bindings are triples of input
+type, index and hat mask in `gamepad.h` control order. An empty list indicates
+no standard mapping. SDL supplies device GUIDs. Web uses the vendor and product
+IDs from the Gamepad API when present, with the USB bus and version zero.
+Without these IDs the GUID is empty. On standard browser controllers the last
+two axes hold the two analog triggers in the range −1 to 1. Disconnects and
+browser permissions can make a slot unavailable.
 
 `event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
 close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),

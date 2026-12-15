@@ -98,3 +98,30 @@ controller bindings. Initialize a `ZxPadMapping` with `zx_pad_init` or `zx_pad_p
 Use `zx_pad_bind` to change a binding and `zx_pad_read` to sample caller-owned
 axis, button and hat arrays. Indices in this API are zero-based. Device polling
 and mapping storage belong to the caller.
+
+## Software window service
+
+A C99 application can bind `zxv_value_service("host")` to present a software
+framebuffer. The optional service opens one window per runtime on request.
+Linux uses SDL2 for device I/O and XRandR for monitor dimensions. Web uses a
+canvas in the current document. The application owns its pixels, rendering and
+input state. A headless application can omit the binding entirely.
+
+Send `[operation, x, y, data]` with integer coordinates or arguments, using zero
+and `null` for unused fields. `open` takes a width, height and title. `present`
+and `icon` take dimensions and an array of unsigned 0xRRGGBBAA pixels in row
+order. `pixel` reads a presented RGB sample. `close` releases the window.
+`position`, `size`, `minSize`, `maxSize`, `title`, `opacity` (thousandths),
+`visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
+`cursorVisible` and `cursorLocked` act on the current window. Use `getPosition`,
+`getTitle` and `scale` for queries. A monitor record has its origin, size in
+pixels, size in millimetres, refresh rate and name. The browser reports only
+available fields. Unsupported operations return `undefined`.
+
+`event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
+close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),
+USB keyboard usage (7), wheel (8) and pointer lock lost (9). Button numbers
+start at zero. Key states are up (0), down (1) and repeat (2). Pass 1 for the
+first argument to wait on Linux. A browser caller must yield to the event loop
+between frames. Pointer lock requires user activation and can be revoked by the
+browser. Monitor enumeration and key labels depend on browser permissions.

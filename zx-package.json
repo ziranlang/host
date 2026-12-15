@@ -22,7 +22,10 @@
       "controller.h",
       "power_supply.h",
       "services.c",
-      "services.h"
+      "services.h",
+      "service.json",
+      "window.c",
+      "window.ts"
     ],
     "native": "native.json"
   },

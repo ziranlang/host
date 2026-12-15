@@ -1,0 +1,359 @@
+/* Optional software framebuffer presentation and input for ZX applications.
+ * The provider owns the native window. The caller owns the RGBA pixels. */
+#include "services.h"
+#include <SDL.h>
+#include <SDL_syswm.h>
+#include <X11/extensions/Xrandr.h>
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+  SDL_Window *window;
+  SDL_Cursor *cursor;
+  int video, prior_cursor;
+} WindowHost;
+
+static void close_display(WindowHost *h) {
+  if (h->window) {
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_ShowCursor(h->prior_cursor);
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    SDL_FreeCursor(h->cursor);
+    SDL_DestroyWindow(h->window);
+  }
+  if (h->video) {
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  }
+  *h = (WindowHost){0};
+}
+
+static void dispose(void *data) {
+  close_display(data);
+  free(data);
+}
+
+static ZxValue pair(ZxRuntime *r, double x, double y) {
+  ZxValue values[] = {zx_number(x), zx_number(y)};
+  return zx_array(r, values, 2);
+}
+
+static int present(SDL_Window *window, int width, int height, ZxValue pixels,
+                   int icon) {
+  if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
+      pixels.type != ZX_ARRAY || pixels.heap->length != (size_t)width * height) {
+    return 0;
+  }
+  SDL_Surface *image =
+      SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA8888);
+  if (!image) {
+    return 0;
+  }
+  int ok = 1;
+  for (int i = 0; i < width * height; i++) {
+    ZxValue sample = pixels.heap->items[i];
+    if (sample.type != ZX_NUMBER ||
+        !(sample.number >= 0 && sample.number <= UINT32_MAX)) {
+      ok = 0;
+      break;
+    }
+    ((Uint32 *)image->pixels)[i] = (Uint32)sample.number;
+  }
+  if (ok && icon) {
+    SDL_SetWindowIcon(window, image);
+  } else if (ok) {
+    SDL_Surface *dest = SDL_GetWindowSurface(window);
+    SDL_SetSurfaceBlendMode(image, SDL_BLENDMODE_NONE);
+    ok = dest && !SDL_BlitScaled(image, NULL, dest, NULL) &&
+         !SDL_UpdateWindowSurface(window);
+  }
+  SDL_FreeSurface(image);
+  return ok;
+}
+
+static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
+  SDL_Rect rect;
+  SDL_DisplayMode mode;
+  if (index < 0 || index >= SDL_GetNumVideoDisplays() ||
+      SDL_GetDisplayBounds(index, &rect) || SDL_GetCurrentDisplayMode(index, &mode)) {
+    return zx_void();
+  }
+  int mmw = 0, mmh = 0;
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11) {
+    Display *display = info.info.x11.display;
+    int major, minor;
+    if (XRRQueryVersion(display, &major, &minor) &&
+        (major > 1 || (major == 1 && minor >= 5))) {
+      int count = 0;
+      XRRMonitorInfo *monitors =
+          XRRGetMonitors(display, DefaultRootWindow(display), True, &count);
+      for (int i = 0; i < count; i++) {
+        if (monitors[i].x == rect.x && monitors[i].y == rect.y &&
+            monitors[i].width == rect.w && monitors[i].height == rect.h) {
+          mmw = monitors[i].mwidth;
+          mmh = monitors[i].mheight;
+          break;
+        }
+      }
+      if (monitors) {
+        XRRFreeMonitors(monitors);
+      }
+    }
+  }
+  const char *name = SDL_GetDisplayName(index);
+  ZxValue fields[] = {zx_number(rect.x),
+                      zx_number(rect.y),
+                      zx_number(rect.w),
+                      zx_number(rect.h),
+                      zx_number(mmw),
+                      zx_number(mmh),
+                      zx_number(mode.refresh_rate),
+                      zx_utf8(r, name ? name : "")};
+  return zx_array(r, fields, 8);
+}
+
+static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
+  SDL_Event e;
+  while (wait ? SDL_WaitEvent(&e) : SDL_PollEvent(&e)) {
+    if (e.type == SDL_QUIT) {
+      return pair(r, 1, 0);
+    }
+    if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) {
+      SDL_free(e.drop.file);
+      continue;
+    }
+    if (e.window.windowID != SDL_GetWindowID(window)) {
+      continue;
+    }
+    int type = 0, x = 0, y = 0;
+    switch (e.type) {
+    case SDL_WINDOWEVENT:
+      switch (e.window.event) {
+      case SDL_WINDOWEVENT_CLOSE:
+        type = 1;
+        break;
+      case SDL_WINDOWEVENT_SIZE_CHANGED:
+        type = 2;
+        x = e.window.data1;
+        y = e.window.data2;
+        break;
+      case SDL_WINDOWEVENT_ENTER:
+      case SDL_WINDOWEVENT_LEAVE:
+        type = 3;
+        x = e.window.event == SDL_WINDOWEVENT_ENTER;
+        break;
+      case SDL_WINDOWEVENT_FOCUS_GAINED:
+      case SDL_WINDOWEVENT_FOCUS_LOST:
+        type = 4;
+        x = e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
+        break;
+      default:
+        break;
+      }
+      break;
+    case SDL_MOUSEMOTION:
+      type = 5;
+      x = e.motion.x;
+      y = e.motion.y;
+      break;
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP:
+      type = 6;
+      x = e.button.button - 1;
+      y = e.type == SDL_MOUSEBUTTONDOWN;
+      break;
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+      type = 7;
+      x = e.key.keysym.scancode;
+      y = e.type == SDL_KEYUP ? 0 : e.key.repeat ? 2 : 1;
+      break;
+    case SDL_MOUSEWHEEL:
+      type = 8;
+      x = e.wheel.x;
+      y = e.wheel.y;
+      break;
+    default:
+      break;
+    }
+    if (type) {
+      ZxValue fields[] = {zx_number(type), zx_number(x), zx_number(y)};
+      return zx_array(r, fields, 3);
+    }
+  }
+  return zx_void();
+}
+
+static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
+                        ZxValue data) {
+  SDL_Window *window = h->window;
+  if (!strcmp(op, "open")) {
+    if (window || x < 1 || y < 1 || x > 16384 || y > 16384 || data.type != ZX_STRING ||
+        SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+      return zx_boolean(0);
+    }
+    h->video = 1;
+    h->prior_cursor = SDL_ShowCursor(SDL_QUERY);
+    char *title = zx_to_utf8(r, data);
+    h->window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                 x, y, SDL_WINDOW_SHOWN);
+    free(title);
+    if (!h->window) {
+      close_display(h);
+    }
+    return zx_boolean(h->window != NULL);
+  }
+  if (!window) {
+    return zx_void();
+  }
+  if (!strcmp(op, "close")) {
+    close_display(h);
+  } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
+    return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
+  } else if (!strcmp(op, "pixel")) {
+    SDL_Surface *screen = SDL_GetWindowSurface(window);
+    if (!screen || x < 0 || y < 0 || x >= screen->w || y >= screen->h ||
+        SDL_LockSurface(screen)) {
+      return zx_void();
+    }
+    Uint32 pixel = 0;
+    int bytes = screen->format->BytesPerPixel;
+    memcpy(&pixel, (Uint8 *)screen->pixels + y * screen->pitch + x * bytes, bytes);
+    Uint8 red, green, blue;
+    SDL_GetRGB(pixel, screen->format, &red, &green, &blue);
+    SDL_UnlockSurface(screen);
+    return zx_number(red * 65536 + green * 256 + blue);
+  } else if (!strcmp(op, "event")) {
+    return next_event(r, window, x);
+  } else if (!strcmp(op, "title") && data.type == ZX_STRING) {
+    char *title = zx_to_utf8(r, data);
+    SDL_SetWindowTitle(window, title);
+    free(title);
+  } else if (!strcmp(op, "getTitle")) {
+    return zx_utf8(r, SDL_GetWindowTitle(window));
+  } else if (!strcmp(op, "position")) {
+    SDL_SetWindowPosition(window, x, y);
+  } else if (!strcmp(op, "getPosition")) {
+    SDL_GetWindowPosition(window, &x, &y);
+    return pair(r, x, y);
+  } else if (!strcmp(op, "size") && x > 0 && y > 0 && x <= 16384 && y <= 16384) {
+    SDL_SetWindowSize(window, x, y);
+  } else if (!strcmp(op, "minSize") && x > 0 && y > 0) {
+    SDL_SetWindowMinimumSize(window, x, y);
+  } else if (!strcmp(op, "maxSize") && x > 0 && y > 0) {
+    SDL_SetWindowMaximumSize(window, x, y);
+  } else if (!strcmp(op, "getMinSize")) {
+    SDL_GetWindowMinimumSize(window, &x, &y);
+    return pair(r, x, y);
+  } else if (!strcmp(op, "getMaxSize")) {
+    SDL_GetWindowMaximumSize(window, &x, &y);
+    return pair(r, x, y);
+  } else if (!strcmp(op, "getOpacity")) {
+    float opacity;
+    return SDL_GetWindowOpacity(window, &opacity) ? zx_void()
+                                                  : zx_number(round(opacity * 1000));
+  } else if (!strcmp(op, "monitorCount")) {
+    return zx_number(SDL_GetNumVideoDisplays());
+  } else if (!strcmp(op, "monitorIndex")) {
+    return zx_number(SDL_GetWindowDisplayIndex(window));
+  } else if (!strcmp(op, "monitor")) {
+    return monitor(r, window, x);
+  } else if (!strcmp(op, "scale")) {
+    int width, height;
+    SDL_GetWindowSize(window, &width, &height);
+    SDL_Surface *screen = SDL_GetWindowSurface(window);
+    if (!screen || !width || !height) {
+      return zx_void();
+    }
+    return pair(r, (double)screen->w / width, (double)screen->h / height);
+  } else if (!strcmp(op, "focus")) {
+    SDL_RaiseWindow(window);
+  } else if (!strcmp(op, "maximize")) {
+    SDL_MaximizeWindow(window);
+  } else if (!strcmp(op, "minimize")) {
+    SDL_MinimizeWindow(window);
+  } else if (!strcmp(op, "restore")) {
+    SDL_RestoreWindow(window);
+  } else if (!strcmp(op, "visible")) {
+    if (x) {
+      SDL_ShowWindow(window);
+    } else {
+      SDL_HideWindow(window);
+    }
+  } else if (!strcmp(op, "resizable")) {
+    SDL_SetWindowResizable(window, x ? SDL_TRUE : SDL_FALSE);
+  } else if (!strcmp(op, "decorated")) {
+    SDL_SetWindowBordered(window, x ? SDL_TRUE : SDL_FALSE);
+  } else if (!strcmp(op, "topmost")) {
+    SDL_SetWindowAlwaysOnTop(window, x ? SDL_TRUE : SDL_FALSE);
+  } else if (!strcmp(op, "fullscreen")) {
+    return zx_boolean(
+        !SDL_SetWindowFullscreen(window, x == 2 ? SDL_WINDOW_FULLSCREEN_DESKTOP
+                                         : x    ? SDL_WINDOW_FULLSCREEN
+                                                : 0));
+  } else if (!strcmp(op, "opacity")) {
+    return zx_boolean(!SDL_SetWindowOpacity(window, x / 1000.0f));
+  } else if (!strcmp(op, "cursorVisible")) {
+    return zx_boolean(SDL_ShowCursor(x ? SDL_ENABLE : SDL_DISABLE) >= 0);
+  } else if (!strcmp(op, "cursorLocked")) {
+    return zx_boolean(!SDL_SetRelativeMouseMode(x ? SDL_TRUE : SDL_FALSE));
+  } else if (!strcmp(op, "warp")) {
+    SDL_WarpMouseInWindow(window, x, y);
+  } else if (!strcmp(op, "cursor") && x >= 0 && x < SDL_NUM_SYSTEM_CURSORS) {
+    SDL_Cursor *cursor = SDL_CreateSystemCursor((SDL_SystemCursor)x);
+    if (!cursor) {
+      return zx_boolean(0);
+    }
+    SDL_SetCursor(cursor);
+    SDL_FreeCursor(h->cursor);
+    h->cursor = cursor;
+  } else if (!strcmp(op, "keyName") && x > 0 && x < SDL_NUM_SCANCODES) {
+    SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)x);
+    if (key < 33 || key > 0x10ffff) {
+      return zx_void();
+    }
+    uint16_t text[2] = {(uint16_t)key, 0};
+    if (key <= 65535) {
+      return zx_string(r, text, 1);
+    }
+    text[0] = 0xd800 + ((key - 65536) >> 10);
+    text[1] = 0xdc00 + (key & 1023);
+    return zx_string(r, text, 2);
+  } else {
+    return zx_void();
+  }
+  return zx_boolean(1);
+}
+
+static ZxValue request(ZxRuntime *r, void *state, ZxValue value) {
+  if (value.type != ZX_ARRAY || value.heap->length != 4) {
+    return zx_void();
+  }
+  const ZxValue *args = value.heap->items;
+  if (args[0].type != ZX_STRING || args[0].heap->length > 32) {
+    return zx_void();
+  }
+  for (int i = 1; i <= 2; i++) {
+    if (args[i].type != ZX_NUMBER ||
+        !(args[i].number >= INT_MIN && args[i].number <= INT_MAX) ||
+        trunc(args[i].number) != args[i].number) {
+      return zx_void();
+    }
+  }
+  char *op = zx_to_utf8(r, args[0]);
+  ZxValue result =
+      dispatch(r, state, op, (int)args[1].number, (int)args[2].number, args[3]);
+  free(op);
+  return result;
+}
+
+void zx_window_prepare(ZxRuntime *r, void *platform) {
+  (void)platform;
+  WindowHost *state = calloc(1, sizeof(*state));
+  if (state) {
+    zx_register_value_service(r, "host", request, state, dispose);
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "prepare": "zx_window_prepare",
+  "native": { "sources": ["window.c"], "packages": ["sdl2", "xrandr", "x11"] },
+  "web": "window.ts"
+}

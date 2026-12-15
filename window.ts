@@ -327,6 +327,13 @@ export async function prepare() {
         open(x, y, data);
         return true;
       }
+      if (op === "openURL") {
+        if (typeof data !== "string" || !/^https?:\/\//i.test(data)) {
+          return false;
+        }
+        window.open(data, "_blank", "noopener,noreferrer");
+        return;
+      }
       if (!view) {
         return;
       }

@@ -114,7 +114,9 @@ order. `icons` takes a flat sequence of width, height and RGBA pixels for each
 icon (up to 4,194,304 words total). It replaces the window's icon list on X11
 or the canvas's own favicon links. `iconSize` takes a zero-based index and
 returns the installed dimensions. `pixel` reads a presented RGB sample.
-`close` releases the window.
+`openURL` takes an HTTP or HTTPS URL as data and requests a new browser
+page through SDL or `window.open` with no opener or referrer. Browser popup
+policies apply. `close` releases the window.
 `position`, `size`, `minSize`, `maxSize`, `title`, `opacity` (thousandths),
 `visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
 `cursorVisible` and `cursorLocked` act on the current window. `getCursor`

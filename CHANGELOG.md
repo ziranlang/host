@@ -9,6 +9,7 @@
   Deliver ordered file drop events from SDL and browser canvases.
   Report minimize, maximize and restore events. Preserve the client position
   after fullscreen on X11 and report browser fullscreen changes asynchronously.
+  Open HTTP and HTTPS links through SDL and the browser window service.
 
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
 

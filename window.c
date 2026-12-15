@@ -316,6 +316,14 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     return zx_boolean(h->window != NULL);
   }
+  if (!strcmp(op, "openURL") && data.type == ZX_STRING) {
+    char *url = zx_to_utf8(r, data);
+    int web = url && (!SDL_strncasecmp(url, "https://", 8) ||
+                      !SDL_strncasecmp(url, "http://", 7));
+    int ok = web && !SDL_OpenURL(url);
+    free(url);
+    return zx_boolean(ok);
+  }
   if (!window) {
     return zx_void();
   }

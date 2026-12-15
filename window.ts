@@ -78,7 +78,7 @@ type KeyboardNavigation = Navigator & {
 
 export async function prepare() {
   let view: HTMLCanvasElement | undefined;
-  let icon: HTMLLinkElement | undefined;
+  let icons: HTMLLinkElement[] = [];
   let layout: Map<string, string> | undefined;
   let observer: ResizeObserver | undefined;
   let title = "";
@@ -101,6 +101,74 @@ export async function prepare() {
     }
     events.push([kind, x, y]);
   }
+  function clearIcons() {
+    for (const icon of icons) {
+      icon.remove();
+    }
+    icons = [];
+  }
+  function draw(target: HTMLCanvasElement, x: number, y: number, data: number[]) {
+    if (target.width !== x) {
+      target.width = x;
+    }
+    if (target.height !== y) {
+      target.height = y;
+    }
+    const context = target.getContext("2d");
+    if (!context) {
+      return false;
+    }
+    const image = context.createImageData(x, y);
+    for (let i = 0; i < data.length; i++) {
+      const rgba = data[i];
+      if (!Number.isInteger(rgba) || rgba < 0 || rgba > 0xffffffff) {
+        return false;
+      }
+      image.data[i * 4] = rgba >>> 24;
+      image.data[i * 4 + 1] = (rgba >>> 16) & 255;
+      image.data[i * 4 + 2] = (rgba >>> 8) & 255;
+      image.data[i * 4 + 3] = rgba & 255;
+    }
+    context.putImageData(image, 0, 0);
+    return true;
+  }
+  function installIcons(data: number[]) {
+    if (!data.length || data.length > 4194304) {
+      return false;
+    }
+    const links: HTMLLinkElement[] = [];
+    for (let i = 0; i < data.length;) {
+      const w = data[i++],
+        h = data[i++];
+      if (
+        !Number.isInteger(w) ||
+        !Number.isInteger(h) ||
+        w < 1 ||
+        h < 1 ||
+        w > 16384 ||
+        h > 16384 ||
+        i + w * h > data.length
+      ) {
+        return false;
+      }
+      const target = document.createElement("canvas");
+      if (!draw(target, w, h, data.slice(i, i + w * h))) {
+        return false;
+      }
+      i += w * h;
+      const icon = document.createElement("link");
+      icon.rel = "icon";
+      icon.sizes.value = `${w}x${h}`;
+      icon.href = target.toDataURL();
+      links.push(icon);
+    }
+    clearIcons();
+    for (const link of links) {
+      document.head.appendChild(link);
+    }
+    icons = links;
+    return true;
+  }
   function dispose() {
     listeners?.abort();
     observer?.disconnect();
@@ -111,8 +179,7 @@ export async function prepare() {
       view.remove();
       document.title = title;
     }
-    icon?.remove();
-    icon = undefined;
+    clearIcons();
     lockRequested = false;
     view = undefined;
     events.length = 0;
@@ -234,35 +301,15 @@ export async function prepare() {
           if (!validSize || !Array.isArray(data) || data.length !== x * y) {
             return false;
           }
-          const target = op === "icon" ? document.createElement("canvas") : view;
-          if (target.width !== x) {
-            target.width = x;
-          }
-          if (target.height !== y) {
-            target.height = y;
-          }
-          const context = target.getContext("2d");
-          if (!context) {
-            return false;
-          }
-          const image = context.createImageData(x, y);
-          for (let i = 0; i < data.length; i++) {
-            const rgba = data[i];
-            image.data[i * 4] = rgba >>> 24;
-            image.data[i * 4 + 1] = (rgba >>> 16) & 255;
-            image.data[i * 4 + 2] = (rgba >>> 8) & 255;
-            image.data[i * 4 + 3] = rgba & 255;
-          }
-          context.putImageData(image, 0, 0);
-          if (op === "icon") {
-            if (!icon) {
-              icon = document.createElement("link");
-              icon.rel = "icon";
-              document.head.appendChild(icon);
-            }
-            icon.href = target.toDataURL();
-          }
-          break;
+          return op === "icon" ? installIcons([x, y, ...data]) : draw(view, x, y, data);
+        }
+        case "icons":
+          return Array.isArray(data) && installIcons(data);
+        case "iconSize": {
+          const link = icons[x];
+          return link?.isConnected && link.href
+            ? link.sizes.value.split("x").map(Number)
+            : undefined;
         }
         case "pixel": {
           if (x < 0 || y < 0 || x >= view.width || y >= view.height) {

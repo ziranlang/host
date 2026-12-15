@@ -110,7 +110,11 @@ input state. A headless application can omit the binding entirely.
 Send `[operation, x, y, data]` with integer coordinates or arguments, using zero
 and `null` for unused fields. `open` takes a width, height and title. `present`
 and `icon` take dimensions and an array of unsigned 0xRRGGBBAA pixels in row
-order. `pixel` reads a presented RGB sample. `close` releases the window.
+order. `icons` takes a flat sequence of width, height and RGBA pixels for each
+icon (up to 4,194,304 words total). It replaces the window's icon list on X11
+or the canvas's own favicon links. `iconSize` takes a zero-based index and
+returns the installed dimensions. `pixel` reads a presented RGB sample.
+`close` releases the window.
 `position`, `size`, `minSize`, `maxSize`, `title`, `opacity` (thousandths),
 `visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
 `cursorVisible` and `cursorLocked` act on the current window. Use `getPosition`,

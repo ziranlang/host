@@ -3,6 +3,7 @@
 #include "services.h"
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include <X11/Xatom.h>
 #include <X11/extensions/Xrandr.h>
 #include <limits.h>
 #include <math.h>
@@ -70,6 +71,92 @@ static int present(SDL_Window *window, int width, int height, ZxValue pixels,
   }
   SDL_FreeSurface(image);
   return ok;
+}
+
+/* _NET_WM_ICON is a list of (width, height, ARGB pixels). Xlib represents
+ * each 32-bit property item as an unsigned long, including on LP64. */
+static ZxValue window_icons(ZxRuntime *r, SDL_Window *window, int index,
+                            ZxValue images) {
+  SDL_SysWMinfo wm;
+  SDL_VERSION(&wm.version);
+  if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_X11) {
+    return zx_void();
+  }
+  Display *display = wm.info.x11.display;
+  Window id = wm.info.x11.window;
+  Atom icon = XInternAtom(display, "_NET_WM_ICON", False);
+  if (index >= 0) {
+    Atom type;
+    int format;
+    unsigned long n, after;
+    unsigned char *raw = NULL;
+    ZxValue result = zx_void();
+    if (XGetWindowProperty(display, id, icon, 0, 4194304, False, XA_CARDINAL, &type,
+                           &format, &n, &after, &raw) == Success &&
+        type == XA_CARDINAL && format == 32) {
+      const unsigned long *items = (const unsigned long *)raw;
+      for (unsigned long i = 0; i + 2 <= n;) {
+        uint32_t w = items[i], h = items[i + 1];
+        if (!w || !h || w > (n - i - 2) / h) {
+          break;
+        }
+        if (index-- == 0) {
+          result = pair(r, w, h);
+          break;
+        }
+        i += 2 + w * h;
+      }
+    }
+    if (raw) {
+      XFree(raw);
+    }
+    return result;
+  }
+  if (images.type != ZX_ARRAY || !images.heap->length ||
+      images.heap->length > 4194304) {
+    return zx_boolean(0);
+  }
+  size_t n = images.heap->length;
+  const ZxValue *items = images.heap->items;
+  unsigned long *words = malloc(n * sizeof(*words));
+  if (!words) {
+    return zx_boolean(0);
+  }
+  size_t i = 0;
+  while (i < n) {
+    if (n - i < 2 || items[i].type != ZX_NUMBER || items[i + 1].type != ZX_NUMBER) {
+      goto invalid;
+    }
+    double w = items[i].number, h = items[i + 1].number;
+    if (!(w >= 1 && w <= 16384 && h >= 1 && h <= 16384 && trunc(w) == w &&
+          trunc(h) == h && w * h <= n - i - 2)) {
+      goto invalid;
+    }
+    words[i++] = (unsigned long)w;
+    words[i++] = (unsigned long)h;
+    size_t end = i + (size_t)(w * h);
+    for (; i < end; i++) {
+      if (items[i].type != ZX_NUMBER ||
+          !(items[i].number >= 0 && items[i].number <= UINT32_MAX)) {
+        goto invalid;
+      }
+      uint32_t rgba = (uint32_t)items[i].number;
+      words[i] = (rgba >> 8) | (rgba << 24);
+    }
+  }
+  /* A large icon list can exceed one X11 request. Replace, then append. */
+  size_t chunk = XMaxRequestSize(display) - 16;
+  for (i = 0; i < n; i += chunk) {
+    XChangeProperty(display, id, icon, XA_CARDINAL, 32,
+                    i ? PropModeAppend : PropModeReplace, (unsigned char *)(words + i),
+                    (int)(n - i < chunk ? n - i : chunk));
+  }
+  XFlush(display);
+  free(words);
+  return zx_boolean(1);
+invalid:
+  free(words);
+  return zx_boolean(0);
 }
 
 static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
@@ -213,6 +300,10 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     close_display(h);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
+  } else if (!strcmp(op, "icons")) {
+    return window_icons(r, window, -1, data);
+  } else if (!strcmp(op, "iconSize") && x >= 0) {
+    return window_icons(r, window, x, zx_void());
   } else if (!strcmp(op, "pixel")) {
     SDL_Surface *screen = SDL_GetWindowSurface(window);
     if (!screen || x < 0 || y < 0 || x >= screen->w || y >= screen->h ||
@@ -271,6 +362,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return pair(r, (double)screen->w / width, (double)screen->h / height);
   } else if (!strcmp(op, "focus")) {
     SDL_RaiseWindow(window);
+    return zx_boolean(!SDL_SetWindowInputFocus(window));
   } else if (!strcmp(op, "maximize")) {
     SDL_MaximizeWindow(window);
   } else if (!strcmp(op, "minimize")) {

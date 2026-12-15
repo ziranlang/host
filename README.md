@@ -125,8 +125,10 @@ available fields. Unsupported operations return `undefined`.
 
 `event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
 close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),
-USB keyboard usage (7), wheel (8) and pointer lock lost (9). Button numbers
-start at zero. Key states are up (0), down (1) and repeat (2). Pass 1 for the
-first argument to wait on Linux. A browser caller must yield to the event loop
+USB keyboard usage (7), wheel (8), pointer lock lost (9) and file drop (10).
+File drops arrive as a start `[10, 0, 0]`, one `[10, 1, path]` per file and a
+finish `[10, 2, 0]`. Linux supplies paths and browsers expose file names only.
+Button numbers start at zero. Key states are up (0), down (1) and repeat (2).
+Pass 1 for the first argument to wait on Linux. A browser caller must yield to the event loop
 between frames. Pointer lock requires user activation and can be revoked by the
 browser. Monitor enumeration and key labels depend on browser permissions.

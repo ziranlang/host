@@ -6,6 +6,7 @@
   through the optional Linux and browser window service. Request input focus
   explicitly on Linux. Support multiple X11 window icons and browser favicons.
   Report the current SDL or CSS cursor shape through `getCursor`.
+  Deliver ordered file drop events from SDL and browser canvases.
 
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
 

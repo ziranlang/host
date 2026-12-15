@@ -86,13 +86,15 @@ export async function prepare() {
   let hidden = false;
   let lockRequested = false;
   let listeners: AbortController | undefined;
-  const events: number[][] = [];
+  const events: [number, number, number | string[]][] = [];
+  let drop: string[] | undefined;
+  let dropIndex = 0;
   try {
     layout = await (navigator as KeyboardNavigation).keyboard?.getLayoutMap();
   } catch {
     // An embedded document may not have keyboard-map permission.
   }
-  function queue(kind: number, x = 0, y = 0) {
+  function queue(kind: number, x = 0, y: number | string[] = 0) {
     if (kind === 5 && events.at(-1)?.[0] === 5) {
       events.pop();
     }
@@ -183,6 +185,7 @@ export async function prepare() {
     lockRequested = false;
     view = undefined;
     events.length = 0;
+    drop = undefined;
     cursor = "default";
     hidden = false;
   }
@@ -225,6 +228,23 @@ export async function prepare() {
         options
       );
     }
+    node.addEventListener("dragover", (event) => event.preventDefault(), options);
+    node.addEventListener(
+      "drop",
+      (event) => {
+        event.preventDefault();
+        const files = event.dataTransfer?.files;
+        if (files?.length) {
+          // Queue the complete batch as one event, even for large selections.
+          queue(
+            10,
+            0,
+            Array.from(files, (file) => file.name)
+          );
+        }
+      },
+      options
+    );
     node.addEventListener("mousemove", (e) => queue(5, e.offsetX, e.offsetY), options);
     node.addEventListener("mouseenter", () => queue(3, 1), options);
     node.addEventListener("mouseleave", () => queue(3), options);
@@ -427,8 +447,22 @@ export async function prepare() {
         }
         case "keyName":
           return layout?.get(codes[x]);
-        case "event":
-          return events.shift();
+        case "event": {
+          if (drop) {
+            if (dropIndex < drop.length) {
+              return [10, 1, drop[dropIndex++]];
+            }
+            drop = undefined;
+            return [10, 2, 0];
+          }
+          const event = events.shift();
+          if (event && Array.isArray(event[2])) {
+            drop = event[2];
+            dropIndex = 0;
+            return [10, 0, 0];
+          }
+          return event;
+        }
         default:
           return;
       }

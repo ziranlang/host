@@ -209,7 +209,22 @@ static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
       return pair(r, 1, 0);
     }
     if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) {
+      if (e.type == SDL_DROPFILE && e.drop.windowID == SDL_GetWindowID(window) &&
+          e.drop.file) {
+        ZxValue path = zx_utf8(r, e.drop.file);
+        SDL_free(e.drop.file);
+        ZxValue fields[] = {zx_number(10), zx_number(1), path};
+        return zx_array(r, fields, 3);
+      }
       SDL_free(e.drop.file);
+      continue;
+    }
+    if (e.type == SDL_DROPBEGIN || e.type == SDL_DROPCOMPLETE) {
+      if (e.drop.windowID == SDL_GetWindowID(window)) {
+        ZxValue fields[] = {zx_number(10), zx_number(e.type == SDL_DROPBEGIN ? 0 : 2),
+                            zx_number(0)};
+        return zx_array(r, fields, 3);
+      }
       continue;
     }
     if (e.window.windowID != SDL_GetWindowID(window)) {

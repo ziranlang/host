@@ -13,7 +13,7 @@
 typedef struct {
   SDL_Window *window;
   SDL_Cursor *cursor;
-  int video, prior_cursor;
+  int video, prior_cursor, cursor_index;
 } WindowHost;
 
 static void close_display(WindowHost *h) {
@@ -402,6 +402,15 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     SDL_SetCursor(cursor);
     SDL_FreeCursor(h->cursor);
     h->cursor = cursor;
+    h->cursor_index = x;
+  } else if (!strcmp(op, "getCursor")) {
+    SDL_Cursor *active = SDL_GetCursor();
+    if (active && active == h->cursor) {
+      return zx_number(h->cursor_index);
+    }
+    return active && active == SDL_GetDefaultCursor()
+               ? zx_number(SDL_SYSTEM_CURSOR_ARROW)
+               : zx_void();
   } else if (!strcmp(op, "keyName") && x > 0 && x < SDL_NUM_SCANCODES) {
     SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)x);
     if (key < 33 || key > 0x10ffff) {

@@ -117,7 +117,8 @@ returns the installed dimensions. `pixel` reads a presented RGB sample.
 `close` releases the window.
 `position`, `size`, `minSize`, `maxSize`, `title`, `opacity` (thousandths),
 `visible`, `resizable`, `focus`, `cursor` (SDL system cursor index),
-`cursorVisible` and `cursorLocked` act on the current window. Use `getPosition`,
+`cursorVisible` and `cursorLocked` act on the current window. `getCursor`
+returns the active system cursor index when available. Use `getPosition`,
 `getTitle` and `scale` for queries. A monitor record has its origin, size in
 pixels, size in millimetres, refresh rate and name. The browser reports only
 available fields. Unsupported operations return `undefined`.

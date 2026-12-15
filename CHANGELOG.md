@@ -5,6 +5,7 @@
 - Present software framebuffers and receive window, keyboard and mouse events
   through the optional Linux and browser window service. Request input focus
   explicitly on Linux. Support multiple X11 window icons and browser favicons.
+  Report the current SDL or CSS cursor shape through `getCursor`.
 
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
 

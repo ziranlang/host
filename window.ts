@@ -390,6 +390,10 @@ export async function prepare() {
           cursor = cursors[x];
           style.cursor = hidden ? "none" : cursor;
           break;
+        case "getCursor": {
+          const index = cursors.indexOf(getComputedStyle(view).cursor);
+          return index < 0 ? undefined : index;
+        }
         case "cursorVisible":
           hidden = !x;
           style.cursor = hidden ? "none" : cursor;

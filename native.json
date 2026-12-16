@@ -1,4 +1,4 @@
 {
   "register": "zx_host_register",
-  "sources": ["native.c", "gamepad.c"]
+  "sources": ["native.c", "gamepad.c", "services.c"]
 }

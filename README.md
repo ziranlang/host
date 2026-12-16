@@ -1,5 +1,12 @@
 # Host services
 
+`service("distribution")("state")` reads the immutable distribution resource
+in the current application image. It returns JSON with `version: 1`, `edition`
+(`direct`, `fdroid`, `gplay`, `unknown`) and boolean `waltPay`. Missing metadata
+reports `unknown` and false. Runtime environment and issuer replies cannot
+change this identity. See the SDK's `docs/distribution.md` for build inputs and
+pre-load package omission; this descriptor does not authenticate HTTP clients.
+
 Use `service("name")` from `ziran/host` for string requests.
 Names are literal lowercase identifiers with optional digits and hyphens.
 Binding returns a normal callable value, including across compiled package imports.

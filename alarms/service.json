@@ -1,5 +1,6 @@
 {
   "prepare": "zx_alarms_prepare",
+  "native": {"sources": ["linux.c"], "packages": ["gio-2.0"]},
   "android": {
     "sources": ["native.c"],
     "java": ["java/Alarms.java", "java/DailyAlarms.java", "java/AlarmReceiver.java", "java/BootReceiver.java"],

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Deliver scheduled habit reminders through the Linux desktop notification
+  service while the app runs, including when its window is hidden.
+
 - Wait for browser input and clipboard reads and writes through host suspension
   v1. Abort pending transfers on close and stop active gamepad effects.
 - Read millimetres and refresh rate from the active XRandR output and mode.

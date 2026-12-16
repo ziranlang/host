@@ -2,8 +2,7 @@
 
    The Android provider forwards one-shot and daily calendar requests to
    Alarms, which owns AlarmManager alarms, persisted specifications and
-   notification delivery through the package's receivers. Other hosts have
-   no provider for this name. */
+   notification delivery through the package's receivers. */
 
 #include "../../host/android.h"
 

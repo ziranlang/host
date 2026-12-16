@@ -186,3 +186,21 @@ Button numbers start at zero. Key states are up (0), down (1) and repeat (2).
 Pass 1 for the first argument to wait for an event. A browser wait yields to
 the event loop only if the queue is empty. One caller may wait per window. Pointer lock requires user activation and can be revoked by the
 browser. Monitor enumeration and key labels depend on browser permissions.
+
+## Linux habit reminders
+
+The `alarms` descriptor also supplies a native Linux provider for `status`,
+`authorize` and `replace`. `status` and `authorize` return `ready` with the
+local time zone while a session notification service is present. They report
+`unavailable` when the service disappears. A replacement takes `prefix` and
+an `alarms` array of `{id, at, title, text}` with Unix milliseconds in `at`.
+An empty array cancels that prefix. Other operations report `unavailable`.
+
+The Linux provider keeps the schedule in memory while the app runs, including
+when hidden in the notification area. Exiting cancels pending reminders.
+The app resubmits its schedule on startup. The existing Android receiver and
+persistence model are unchanged. Linux uses GIO's D-Bus connection and name
+watcher (GLib 2.84, LGPL-2.1-or-later), shared with the tray implementation,
+for the freedesktop Desktop Notifications `Notify` method. Timing and D-Bus
+calls run outside the UI thread. The ZX JSON decoder reads the same request
+format as the Android provider.

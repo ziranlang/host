@@ -121,21 +121,26 @@ page through SDL or `window.open` with no opener or referrer. Browser popup
 policies apply. `close` releases the window.
 
 `x11Window` returns the current X11 window ID as a number. Other display
-systems have no XID. `clipboardPNG` requests `image/png` from the X11 clipboard
-and returns a `Uint8Array`. Direct and incremental transfers have a one-second
-deadline and a 16 MiB limit. An unavailable or incomplete transfer returns
-`undefined`. The caller decodes the bytes.
+systems have no XID. `clipboardPNG` requests `image/png` from the X11 selection
+or browser clipboard and returns a `Uint8Array` of at most 16 MiB. The caller
+decodes the bytes. Direct and incremental X11 transfers have a one-second
+deadline. `clipboardRead` returns text. Unavailable or denied reads return
+`undefined`. `clipboardWrite` accepts a string and reports success as a boolean.
+Browser clipboard operations require a secure context and permission.
 
-`clipboardRead` returns UTF-8 text through SDL or `undefined` on error.
-Browser clipboard reads require an asynchronous API.
-`clipboardWrite` accepts a string. SDL returns a boolean. In a secure browser
-context a submitted write returns `undefined` and a rejection is logged to
-the console. A missing write API or invalid argument returns `false`.
+The browser window service uses host suspension v1. Only `clipboardPNG`,
+`clipboardRead`, `clipboardWrite` and `event` with `x` set to 1 may call
+`runtime.suspendHostV1(operation, signal)`. The runtime saves the calling frames
+and resumes them once with the operation's result. A rejection or cancellation
+unwinds through the same handlers as a thrown value. Closing the window aborts
+outstanding calls. Plain promises returned by other services remain values.
 
 `monitorCount`, `monitorIndex` and `monitor` query the current display list.
 `monitor` takes a zero-based index and returns the left and top coordinates,
 width and height in pixels, physical width and height in millimetres, refresh
-rate in Hz and name. Browser screens lack physical dimensions and refresh
+rate in Hz and name. X11 reads the active output's millimetres and mode timing,
+accounting for rotation, interlacing and double scanning. Unreported size or
+rate is zero. Browser screens lack physical dimensions and refresh
 rates. Window Management permission must already be granted at startup for
 labels and multiple displays. The provider never prompts for it.
 
@@ -166,7 +171,8 @@ browser permissions can make a slot unavailable.
 `[strongMagnitude, weakMagnitude, durationMilliseconds]` as data. Both
 magnitudes range from 0 to 1. SDL returns a boolean. In browsers the request
 returns `false` for invalid input or an unavailable actuator. A submitted
-`dual-rumble` effect completes asynchronously. Rejections appear in the console.
+`dual-rumble` effect completes asynchronously. Closing the window requests a
+reset for each pending effect. Rejections appear in the console.
 
 `event` returns the next `[kind, x, y]` or `undefined` when empty. The kinds are
 close (1), size (2), pointer inside (3), focus (4), motion (5), button (6),
@@ -177,6 +183,6 @@ when the fullscreen element changes or a request fails.
 File drops arrive as a start `[10, 0, 0]`, one `[10, 1, path]` per file and a
 finish `[10, 2, 0]`. Linux supplies paths and browsers expose file names only.
 Button numbers start at zero. Key states are up (0), down (1) and repeat (2).
-Pass 1 for the first argument to wait on Linux. A browser caller must yield to the event loop
-between frames. Pointer lock requires user activation and can be revoked by the
+Pass 1 for the first argument to wait for an event. A browser wait yields to
+the event loop only if the queue is empty. One caller may wait per window. Pointer lock requires user activation and can be revoked by the
 browser. Monitor enumeration and key labels depend on browser permissions.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Wait for browser input and clipboard reads and writes through host suspension
+  v1. Abort pending transfers on close and stop active gamepad effects.
+- Read millimetres and refresh rate from the active XRandR output and mode.
+  Leave missing physical measurements unknown on virtual displays.
+
 - Send controller vibration requests through the SDL joystick and browser
   Gamepad APIs. Reject invalid parameters and unavailable devices.
 

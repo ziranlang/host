@@ -282,6 +282,72 @@ static ZxValue clipboard_png(ZxRuntime *r, SDL_Window *window) {
   return result;
 }
 
+// Monitor rectangles may carry synthetic dimensions computed by the X server.
+// Only the connected output supplies physical millimetres. Match it to SDL's
+// active client rectangle before reporting either size or mode timing.
+static void output_metadata(Display *display, const SDL_Rect *rect, const char *name,
+                            int *mmw, int *mmh, int *rate) {
+  int major, minor;
+  if (!XRRQueryVersion(display, &major, &minor) || major < 1 ||
+      (major == 1 && minor < 3)) {
+    return;
+  }
+  XRRScreenResources *screen =
+      XRRGetScreenResourcesCurrent(display, DefaultRootWindow(display));
+  if (!screen) {
+    return;
+  }
+  for (int i = 0; i < screen->noutput; i++) {
+    XRROutputInfo *out = XRRGetOutputInfo(display, screen, screen->outputs[i]);
+    if (!out) {
+      continue;
+    }
+    XRRCrtcInfo *crtc = NULL;
+    if (out->connection == RR_Connected && out->crtc) {
+      crtc = XRRGetCrtcInfo(display, screen, out->crtc);
+    }
+    // A mirrored desktop can have multiple outputs at the same coordinates.
+    // Require an unambiguous connector name for cloned scanouts.
+    int match = crtc &&
+                (crtc->noutput == 1 || (name && (size_t)out->nameLen == strlen(name) &&
+                                        !memcmp(name, out->name, out->nameLen))) &&
+                crtc->x == rect->x && crtc->y == rect->y &&
+                crtc->width == (unsigned)rect->w && crtc->height == (unsigned)rect->h;
+    if (match) {
+      int rotated = crtc->rotation & (RR_Rotate_90 | RR_Rotate_270);
+      if (out->mm_width <= INT_MAX && out->mm_height <= INT_MAX) {
+        *mmw = rotated ? out->mm_height : out->mm_width;
+        *mmh = rotated ? out->mm_width : out->mm_height;
+      }
+      for (int j = 0; j < screen->nmode; ++j) {
+        XRRModeInfo *mode = &screen->modes[j];
+        if (mode->id != crtc->mode || !mode->hTotal || !mode->vTotal) {
+          continue;
+        }
+        double hz = (double)mode->dotClock / mode->hTotal / mode->vTotal;
+        if (mode->modeFlags & RR_Interlace) {
+          hz *= 2;
+        }
+        if (mode->modeFlags & RR_DoubleScan) {
+          hz /= 2;
+        }
+        if (hz > 0 && hz < INT_MAX) {
+          *rate = (int)round(hz);
+        }
+        break;
+      }
+    }
+    if (crtc) {
+      XRRFreeCrtcInfo(crtc);
+    }
+    XRRFreeOutputInfo(out);
+    if (match) {
+      break;
+    }
+  }
+  XRRFreeScreenResources(screen);
+}
+
 static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
   SDL_Rect rect;
   SDL_DisplayMode mode;
@@ -289,39 +355,18 @@ static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
       SDL_GetDisplayBounds(index, &rect) || SDL_GetCurrentDisplayMode(index, &mode)) {
     return zx_void();
   }
-  int mmw = 0, mmh = 0;
+  const char *name = SDL_GetDisplayName(index);
+  int mmw = 0, mmh = 0, rate = mode.refresh_rate;
   SDL_SysWMinfo info;
   SDL_VERSION(&info.version);
   if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_X11) {
-    Display *display = info.info.x11.display;
-    int major, minor;
-    if (XRRQueryVersion(display, &major, &minor) &&
-        (major > 1 || (major == 1 && minor >= 5))) {
-      int count = 0;
-      XRRMonitorInfo *monitors =
-          XRRGetMonitors(display, DefaultRootWindow(display), True, &count);
-      for (int i = 0; i < count; i++) {
-        if (monitors[i].x == rect.x && monitors[i].y == rect.y &&
-            monitors[i].width == rect.w && monitors[i].height == rect.h) {
-          mmw = monitors[i].mwidth;
-          mmh = monitors[i].mheight;
-          break;
-        }
-      }
-      if (monitors) {
-        XRRFreeMonitors(monitors);
-      }
-    }
+    rate = 0;
+    output_metadata(info.info.x11.display, &rect, name, &mmw, &mmh, &rate);
   }
-  const char *name = SDL_GetDisplayName(index);
-  ZxValue fields[] = {zx_number(rect.x),
-                      zx_number(rect.y),
-                      zx_number(rect.w),
-                      zx_number(rect.h),
-                      zx_number(mmw),
-                      zx_number(mmh),
-                      zx_number(mode.refresh_rate),
-                      zx_utf8(r, name ? name : "")};
+  ZxValue fields[] = {zx_number(rect.x), zx_number(rect.y),
+                      zx_number(rect.w), zx_number(rect.h),
+                      zx_number(mmw),    zx_number(mmh),
+                      zx_number(rate),   zx_utf8(r, name ? name : "")};
   return zx_array(r, fields, 8);
 }
 

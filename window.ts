@@ -129,6 +129,24 @@ type DisplayDetails = {
   currentScreen: DisplayScreen;
 };
 
+interface WindowRuntime {
+  suspendHostV1(operation: Promise<unknown>, signal: AbortSignal): unknown;
+}
+
+// Preserve the encoded image. The portable caller owns PNG validation and
+// decoding, just as it does for a native selection transfer.
+async function clipboardPNG() {
+  for (const item of await navigator.clipboard.read()) {
+    if (item.types.includes("image/png")) {
+      const blob = await item.getType("image/png");
+      if (blob.size > 0 && blob.size <= 16 * 1024 * 1024) {
+        return new Uint8Array(await blob.arrayBuffer());
+      }
+      break;
+    }
+  }
+}
+
 export async function prepare() {
   const manager = window as Window & { getScreenDetails?(): Promise<DisplayDetails> };
   let permission: PermissionStatus | undefined;
@@ -149,6 +167,7 @@ export async function prepare() {
   function displays() {
     return permission?.state === "granted" ? details : undefined;
   }
+  const effects = new Map<GamepadHapticActuator, Promise<GamepadHapticsResult>>();
   let view: HTMLCanvasElement | undefined;
   let icons: HTMLLinkElement[] = [];
   let layout: Map<string, string> | undefined;
@@ -175,6 +194,23 @@ export async function prepare() {
   } catch {
     // An embedded document may not have keyboard-map permission.
   }
+  let waiting: ((event: unknown) => void) | undefined;
+  function nextEvent() {
+    if (drop) {
+      if (dropIndex < drop.length) {
+        return [10, 1, drop[dropIndex++]];
+      }
+      drop = undefined;
+      return [10, 2, 0];
+    }
+    const event = events.shift();
+    if (event && Array.isArray(event[2])) {
+      drop = event[2];
+      dropIndex = 0;
+      return [10, 0, 0];
+    }
+    return event;
+  }
   function queue(kind: number, x = 0, y: number | string[] = 0) {
     if (kind === 5 && events.at(-1)?.[0] === 5) {
       events.pop();
@@ -183,6 +219,11 @@ export async function prepare() {
       events.shift();
     }
     events.push([kind, x, y]);
+    if (waiting) {
+      const resolve = waiting;
+      waiting = undefined;
+      resolve(nextEvent());
+    }
   }
   function clearIcons() {
     for (const icon of icons) {
@@ -254,6 +295,13 @@ export async function prepare() {
   }
   function dispose() {
     listeners?.abort();
+    waiting = undefined;
+    for (const actuator of effects.keys()) {
+      actuator
+        .reset()
+        .catch((error) => console.warn("Could not stop gamepad vibration", error));
+    }
+    effects.clear();
     observer?.disconnect();
     if (view) {
       if (document.pointerLockElement === view) {
@@ -386,7 +434,7 @@ export async function prepare() {
   }
   return {
     dispose,
-    callValue(request: unknown) {
+    callValue(request: unknown, runtime?: WindowRuntime) {
       if (!Array.isArray(request) || request.length !== 4) {
         return;
       }
@@ -414,15 +462,40 @@ export async function prepare() {
       }
       const style = view.style;
       switch (op) {
+        case "clipboardPNG":
+        case "clipboardRead": {
+          if (
+            !navigator.clipboard ||
+            (op === "clipboardPNG"
+              ? !navigator.clipboard.read
+              : !navigator.clipboard.readText)
+          ) {
+            return;
+          }
+          if (!runtime) {
+            throw Error("Clipboard requires host suspension v1");
+          }
+          const read =
+            op === "clipboardPNG" ? clipboardPNG() : navigator.clipboard.readText();
+          return runtime.suspendHostV1(
+            read.catch(() => undefined),
+            listeners!.signal
+          );
+        }
         case "clipboardWrite":
           if (typeof data !== "string" || !navigator.clipboard?.writeText) {
             return false;
           }
-          // The C API returns void. Surface asynchronous denials in the console.
-          navigator.clipboard.writeText(data).catch((error) => {
-            console.warn("Could not write clipboard text", error);
-          });
-          return;
+          if (!runtime) {
+            throw Error("Clipboard requires host suspension v1");
+          }
+          return runtime.suspendHostV1(
+            navigator.clipboard.writeText(data).then(
+              () => true,
+              () => false
+            ),
+            listeners!.signal
+          );
         case "gamepadVibrate": {
           if (x < 0 || x >= 4 || !Array.isArray(data) || data.length !== 3) {
             return false;
@@ -445,14 +518,23 @@ export async function prepare() {
           if (!pad?.connected || !pad.vibrationActuator?.playEffect) {
             return false;
           }
-          pad.vibrationActuator
-            .playEffect("dual-rumble", {
-              startDelay: 0,
-              duration,
-              strongMagnitude,
-              weakMagnitude
-            })
-            .catch((error) => console.warn("Could not start gamepad vibration", error));
+          const actuator = pad.vibrationActuator;
+          const effect = actuator.playEffect("dual-rumble", {
+            startDelay: 0,
+            duration,
+            strongMagnitude,
+            weakMagnitude
+          });
+          effects.set(actuator, effect);
+          // A replacement can preempt an earlier effect on the same actuator.
+          // Only its current owner may remove the pending stop on close.
+          effect
+            .catch((error) => console.warn("Could not start gamepad vibration", error))
+            .finally(() => {
+              if (effects.get(actuator) === effect) {
+                effects.delete(actuator);
+              }
+            });
           return;
         }
         case "gamepads":
@@ -710,20 +792,19 @@ export async function prepare() {
         case "keyName":
           return layout?.get(codes[x]);
         case "event": {
-          if (drop) {
-            if (dropIndex < drop.length) {
-              return [10, 1, drop[dropIndex++]];
-            }
-            drop = undefined;
-            return [10, 2, 0];
+          const event = nextEvent();
+          if (event || x !== 1) {
+            return event;
           }
-          const event = events.shift();
-          if (event && Array.isArray(event[2])) {
-            drop = event[2];
-            dropIndex = 0;
-            return [10, 0, 0];
+          if (!runtime || waiting) {
+            throw Error("Window event wait unavailable");
           }
-          return event;
+          return runtime.suspendHostV1(
+            new Promise((resolve) => {
+              waiting = resolve;
+            }),
+            listeners!.signal
+          );
         }
         default:
           return;

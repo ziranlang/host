@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "imageFormat": "ZX01",
   "name": "ziran/host",
   "license": "BSD-3-Clause",
   "description": "Call the platform services an app runs on.",

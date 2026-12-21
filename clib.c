@@ -132,7 +132,7 @@ static int process_system(const char *command) {
 /* The runtime's public byte-string constructor still carries its historical
    name; the value is a plain byte string. */
 static ZxValue bytes_value(ZxRuntime *r, const char *bytes, size_t length) {
-  return zx_lua_string(r, bytes, length);
+  return zx_byte_string(r, bytes, length);
 }
 
 static ZxValue text_value(ZxRuntime *r, const char *text) {

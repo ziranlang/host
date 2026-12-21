@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Decode alarm requests and encode status with the JSON module's raw-data codec.
 - Seek C streams with 64-bit positions on Windows and every 64-bit target,
   as LuaJIT does, instead of C's `long`.
 

@@ -10,6 +10,9 @@
       "kind": "library"
     }
   },
+  "dependencies": {
+    "ziran/json": "0890d78c32989858f2f476e1795db29efd615ce8"
+  },
   "hosts": {
     "include": [
       "alarms/",

@@ -1,7 +1,7 @@
 /* The app owns the reminder schedule while running, including when hidden
    in the tray. Keep D-Bus and deadlines independent of UI frame delivery. */
 #include "../services.h"
-#include "zx/json.h"
+#include "../../json/host.h"
 #include <gio/gio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -193,7 +193,11 @@ static ZxValue call(ZxRuntime *r, void *data, ZxValue input) {
   if (input.type != ZX_STRING || input.heap->length > 1024 * 1024) {
     return zx_utf8(r, invalid);
   }
-  ZxValue request = field(r, zx_json_parse(r, input, 1), "value");
+  ZiranJsonHostResult parsed = ziran_json_host_read(r, input);
+  if (parsed.error) {
+    return zx_utf8(r, invalid);
+  }
+  ZxValue request = parsed.value;
   char *op = string(r, request, "op", 32);
   ZxValue answer;
   if (op && (!strcmp(op, "status") || !strcmp(op, "authorize"))) {
@@ -202,8 +206,13 @@ static ZxValue call(ZxRuntime *r, void *data, ZxValue input) {
       ZxValue keys[] = {zx_utf8(r, "state"), zx_utf8(r, "zone")};
       ZxValue values[] = {zx_utf8(r, "ready"),
                           zx_utf8(r, g_time_zone_get_identifier(zone))};
-      answer = zx_json_stringify(r, zx_object(r, keys, values, 2));
+      ZiranJsonHostResult encoded =
+          ziran_json_host_write(r, zx_object(r, keys, values, 2));
       g_time_zone_unref(zone);
+      if (encoded.error) {
+        zx_error("Cannot encode alarm status: %s", encoded.error);
+      }
+      answer = encoded.value;
     } else {
       answer = zx_utf8(r, unavailable);
     }

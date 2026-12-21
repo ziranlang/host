@@ -93,7 +93,8 @@ for a stream, or nothing for other values. `host.fopen(name, mode)`,
 `host.tmpfile()` and `host.popen(command, mode)` open streams.
 `host.fclose`, `host.fflush`, `host.fwrite(stream, bytes)`,
 `host.fseek(stream, origin, offset)` (origin 0, 1 or 2 for `SEEK_SET`,
-`SEEK_CUR` or `SEEK_END`; the offset must fit C's `long`) and
+`SEEK_CUR` or `SEEK_END`; the offset is a 64-bit file position on 64-bit
+targets and Windows) and
 `host.setvbuf(stream, mode, size)` (mode 0, 1 or 2 for unbuffered, full or
 line) follow C. The setvbuf size is a whole number from -2^63 below 2^63 and
 converts to `size_t` as C converts a `long long`; the buffer is always the C

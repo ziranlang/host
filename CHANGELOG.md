@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Seek C streams with 64-bit positions on Windows and every 64-bit target,
+  as LuaJIT does, instead of C's `long`.
+
 - Expose the C library's streams, file names, environment, commands, exit,
   locale and local time as explicit `host.*` natives for language adapters.
 

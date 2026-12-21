@@ -335,7 +335,21 @@ static ZxValue host_fwrite(ZxRuntime *r, ZxValue self, const ZxValue *args, size
   return ok ? zx_boolean(1) : failure(r);
 }
 
-/* origin 0, 1 or 2 is SEEK_SET, SEEK_CUR or SEEK_END. */
+/* File positions are 64-bit where the C library offers it, as LuaJIT's
+   seek uses: _fseeki64 on Windows, whose long is 32-bit, and fseeko
+   elsewhere, whose off_t is 64-bit on every 64-bit target. */
+#ifdef _WIN32
+typedef long long HostOffset;
+#define host_seek _fseeki64
+#define host_tell _ftelli64
+#else
+typedef off_t HostOffset;
+#define host_seek fseeko
+#define host_tell ftello
+#endif
+
+/* origin 0, 1 or 2 is SEEK_SET, SEEK_CUR or SEEK_END. The offset must fit
+   the position type: [-2^63, 2^63) where it is 64-bit. */
 static ZxValue host_fseek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
   (void)self;
   HostStream *file = open_stream(args, n, "host.fseek");
@@ -345,14 +359,14 @@ static ZxValue host_fseek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_
                : origin == 1 ? SEEK_CUR
                : origin == 2 ? SEEK_END
                              : -1;
-  if (whence < 0 || !isfinite(offset) || offset < (double)LONG_MIN ||
-      offset >= -(double)LONG_MIN) {
+  double bound = ldexp(1.0, (int)(sizeof(HostOffset) * CHAR_BIT) - 1);
+  if (whence < 0 || !isfinite(offset) || offset < -bound || offset >= bound) {
     zx_error("host.fseek takes an origin and an offset in range");
   }
-  if (fseek(file->stream, (long)offset, whence)) {
+  if (host_seek(file->stream, (HostOffset)offset, whence)) {
     return failure(r);
   }
-  long position = ftell(file->stream);
+  HostOffset position = host_tell(file->stream);
   return position < 0 ? failure(r) : zx_number((double)position);
 }
 

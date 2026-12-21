@@ -77,6 +77,46 @@ their dependency preparation; the app packager does not download or substitute
 host libraries. Generated `services.packages` belongs beside the other ignored
 service lists.
 
+## C library natives
+
+`clib.c` exposes the C library's process services as explicit `host.*`
+natives for language adapters, such as the `io` and `os` families of
+`ziran/lua`. Values cross as numbers, booleans and byte strings. A failed
+operation returns `[errno, strerror text]`. The adapter owns argument rules,
+defaults, result conventions and messages. Guests are never granted these
+natives, so an adapter can probe for them and offer its guest subset.
+
+Streams are userdata of class `FILE*` whose collection closes them, except
+for the standard streams. `host.stream(0|1|2)` returns standard input, output
+or error, and `host.stream_info(value)` returns `[open, standard, address]`
+for a stream, or nothing for other values. `host.fopen(name, mode)`,
+`host.tmpfile()` and `host.popen(command, mode)` open streams.
+`host.fclose`, `host.fflush`, `host.fwrite(stream, bytes)`,
+`host.fseek(stream, origin, offset)` (origin 0, 1 or 2 for `SEEK_SET`,
+`SEEK_CUR` or `SEEK_END`; the offset must fit C's `long`) and
+`host.setvbuf(stream, mode, size)` (mode 0, 1 or 2 for unbuffered, full or
+line) follow C. The setvbuf size is a whole number from -2^63 below 2^63 and
+converts to `size_t` as C converts a `long long`; the buffer is always the C
+library's own. Standard output goes to the embedding host's writer when it
+has one. `host.fread(stream, count)` reads up to `count` bytes, a whole
+number from 0 or infinity for no limit, and returns nothing at end of file;
+a count beyond `size_t` reads to the end as infinity does. `host.fgets(stream,
+keep)` reads one line, keeping its newline only when `keep` is true.
+`host.fscanf(stream)` reads one `%lf` number, and `host.fpeek(stream)` tells
+whether a byte follows without consuming it.
+
+`host.remove`, `host.rename`, `host.tmpnam`, `host.getenv`,
+`host.system(command or nothing)`, `host.exit(status)` and
+`host.setlocale(category, locale or nothing)` take their C meanings.
+Categories are named like their `LC_` constants (`all`, `collate`, `ctype`,
+`monetary`, `numeric`, `time`). `system` and `exit` flush standard output
+first. `host.localtime(seconds)` returns `[year, month, day, hour, minute,
+second, isdst, gmtoff, zone]`, where `isdst` is 1, 0 or -1 when the C
+library does not know it, `gmtoff` counts seconds east of UTC and `zone` is
+`strftime`'s `%Z`. It returns nothing when C cannot represent the time. On
+the web, `popen` and `system` use the embedder's `zxHostProcess` callback and
+files live in the module's own filesystem.
+
 ## Android alarms
 
 The Android `alarms` provider accepts a daily rule with `op: "daily"`, `id`,

@@ -27,8 +27,11 @@ static ZxValue bind_value_service(ZxRuntime *runtime, ZxValue self, const ZxValu
   return zx_value_service(runtime, args[0]);
 }
 
+void zx_clib_register(ZxRuntime *);
+
 void zx_host_register(ZxRuntime *runtime, void *host) {
   (void)host;
+  zx_clib_register(runtime);
 #ifndef __EMSCRIPTEN__
   zx_register_service(runtime, "distribution", distribution_state, NULL, NULL);
 #endif

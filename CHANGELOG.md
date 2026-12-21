@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expose the C library's streams, file names, environment, commands, exit,
+  locale and local time as explicit `host.*` natives for language adapters.
+
 - Deliver scheduled habit reminders through the Linux desktop notification
   service while the app runs, including when its window is hidden.
 

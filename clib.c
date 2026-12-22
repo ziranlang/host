@@ -571,7 +571,7 @@ static ZxValue host_exit(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t
     zx_error("host.exit takes an int status");
   }
   fflush(stdout);
-  exit((int)status);
+  zx_exit((int)status);
 }
 
 /* localtime: [year, month 1-12, day, hour, minute, second, isdst (1, 0 or

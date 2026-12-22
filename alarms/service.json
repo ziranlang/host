@@ -9,6 +9,19 @@
       "android.permission.RECEIVE_BOOT_COMPLETED",
       "android.permission.SCHEDULE_EXACT_ALARM",
       "android.permission.WAKE_LOCK"
+    ],
+    "receivers": [
+      {"name": "com.ziran.modules.AlarmReceiver", "exported": false},
+      {
+        "name": "com.ziran.modules.BootReceiver",
+        "exported": true,
+        "actions": [
+          "android.intent.action.BOOT_COMPLETED",
+          "android.intent.action.MY_PACKAGE_REPLACED",
+          "android.intent.action.TIME_SET",
+          "android.intent.action.TIMEZONE_CHANGED"
+        ]
+      }
     ]
   }
 }

@@ -127,9 +127,8 @@ with `daily-opened`, and `opened` can mark the date in the same call that
 creates the rule. `suppressWhenFocused` suppresses delivery while the app
 window has focus. `daily-cancel` removes just the rule with the supplied ID.
 `daily-status` and `daily-authorize` report or request notification permission.
-Register `AlarmReceiver` and `BootReceiver` in the manifest; without them no
-alarm arrives. Subscribe the latter to boot, time changes, time-zone changes
-and package replacement. Daily rules are re-armed on all four, one-shot alarms
+Ziran adds `AlarmReceiver` and `BootReceiver` to the app's manifest. The latter
+hears boot, time changes, time-zone changes and package replacement. Daily rules are re-armed on all four, one-shot alarms
 on boot and package replacement. One-shot alarms retain their existing
 exact-alarm permission and request format.
 

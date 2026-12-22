@@ -16,6 +16,9 @@ typedef struct {
   jmethodID call, close;
 } ZxJavaService;
 
+/* The class NAME ("package/Name") of the app or the system, from any thread, as a
+   local reference. Only during prepare, with the context given to it. */
+jclass zx_java_class(void *, const char *name);
 ZxJavaService *zx_java_service(void *, const char *);
 ZxJavaService *zx_java_window_service(void *, const char *);
 ZxValue zx_java_call(ZxRuntime *, ZxJavaService *, ZxValue);

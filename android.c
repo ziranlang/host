@@ -119,6 +119,18 @@ static jclass app_class(JNIEnv *env, jobject context, const char *name) {
   return type;
 }
 
+jclass zx_java_class(void *platform, const char *name) {
+  ZxAndroidContext *context = platform;
+  if (!context || !context->env) {
+    zx_error("a Java class needs the Android context");
+  }
+  jclass type = app_class(context->env, context->application, name);
+  if (!type) {
+    zx_error("Java class is missing: %s", name);
+  }
+  return type;
+}
+
 static ZxJavaService *java_service(void *platform, const char *name, int needs_window) {
   ZxAndroidContext *context = platform;
   JNIEnv *env = context ? context->env : NULL;
@@ -129,10 +141,7 @@ static ZxJavaService *java_service(void *platform, const char *name, int needs_w
   if (!h || (*env)->GetJavaVM(env, &h->vm) != JNI_OK) {
     zx_error("cannot initialize Java service");
   }
-  jclass type = app_class(env, context->application, name);
-  if (!type) {
-    zx_error("Java service class is missing: %s", name);
-  }
+  jclass type = zx_java_class(platform, name);
   jmethodID constructor = (*env)->GetMethodID(
       env, type, "<init>",
       needs_window ? "(Landroid/content/Context;"

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `zx_java_class` finds a class of the Android app from any thread.
 - The alarm service brings its Android receivers; apps no longer declare them.
 - Tapping an Android reminder opens the app, and `opened` tells it which target
   the reminder named. One-shot reminders are set again after an app update.

@@ -46,6 +46,7 @@ import org.json.JSONObject;
 public final class Alarms {
     static final String FILE = "ziran-alarms.json";
     static final String ACTION = "com.ziran.modules.ALARM";
+    static final String OPEN = "com.ziran.modules.OPEN";
 
     private static final int NOTIFICATION_REQUEST = 62110;
     private static WeakReference<AtomicReference<Activity>> activeWindow =
@@ -76,6 +77,8 @@ public final class Alarms {
                         return status();
                     case "authorize":
                         return authorize();
+                    case "opened":
+                        return opened();
                     case "daily":
                         return DailyAlarms.schedule(context, q);
                     case "daily-cancel":
@@ -140,6 +143,21 @@ public final class Alarms {
             reply.put("error", reason);
         }
         reply.put("zone", TimeZone.getDefault().getID());
+        return reply.toString();
+    }
+
+    /** Reports the target of the reminder that opened the window, once. */
+    private String opened() throws JSONException {
+        Activity activity = window.get();
+        Intent intent = activity == null ? null : activity.getIntent();
+        JSONObject reply = new JSONObject().put("state", "ready");
+        if (intent != null && intent.hasExtra(OPEN)) {
+            // Reopening the app from the recent apps repeats the old intent.
+            if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+                reply.put("open", intent.getStringExtra(OPEN));
+            }
+            intent.removeExtra(OPEN);
+        }
         return reply.toString();
     }
 
@@ -241,9 +259,11 @@ public final class Alarms {
                 continue;
             }
             String title = spec.getString("title"), text = spec.getString("text");
+            String open = spec.optString("open");
             JSONObject same = replaced.remove(key);
             if (same != null && same.getString("title").equals(title)
-                && same.getString("text").equals(text)) {
+                && same.getString("text").equals(text)
+                && same.optString("open").equals(open)) {
                 next.put(same);
                 retained.add(same);
             } else {
@@ -258,6 +278,7 @@ public final class Alarms {
                                            .put("at", at)
                                            .put("title", title)
                                            .put("text", text)
+                                           .put("open", open)
                                            .put("rc", rc++);
                 added.add(addedSpec);
                 next.put(addedSpec);
@@ -340,6 +361,7 @@ public final class Alarms {
             spec.put("at", at);
             spec.put("title", q.optString("title", ""));
             spec.put("text", q.optString("text", ""));
+            spec.put("open", q.optString("open"));
             spec.put("rc", state.optInt("next", 1));
             state.put("next", state.optInt("next", 1) + 1);
             alarms.put(spec);

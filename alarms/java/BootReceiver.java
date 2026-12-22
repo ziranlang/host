@@ -17,10 +17,11 @@ public final class BootReceiver extends BroadcastReceiver {
 
     private void receive(Context context, Intent intent) {
         String action = intent.getAction();
-        boolean boot = Intent.ACTION_BOOT_COMPLETED.equals(action);
-        if (!boot && !Intent.ACTION_TIME_CHANGED.equals(action)
-            && !Intent.ACTION_TIMEZONE_CHANGED.equals(action)
-            && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+        // Android forgets one-shot alarms on a restart and may on an app update.
+        boolean lost = Intent.ACTION_BOOT_COMPLETED.equals(action)
+            || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
+        if (!lost && !Intent.ACTION_TIME_CHANGED.equals(action)
+            && !Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
             return;
         }
         JSONObject state;
@@ -30,7 +31,7 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         DailyAlarms.rearm(context, state);
-        if (!boot) {
+        if (!lost) {
             return;
         }
         JSONArray alarms = state.optJSONArray("alarms");

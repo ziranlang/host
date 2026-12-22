@@ -62,10 +62,10 @@ public final class AlarmReceiver extends BroadcastReceiver {
         } catch (Exception failure) {
             // The fired specification stays until the next sync cleans it.
         }
-        notify(context, fired, false);
+        notify(context, fired);
     }
 
-    static void notify(Context context, JSONObject spec, boolean openApp) {
+    static void notify(Context context, JSONObject spec) {
         NotificationManager manager = (NotificationManager) context.getSystemService(
             Context.NOTIFICATION_SERVICE);
         if (manager == null) {
@@ -87,15 +87,14 @@ public final class AlarmReceiver extends BroadcastReceiver {
             builder = new Notification.Builder(context);
         }
         int request = spec.optInt("rc", 0);
-        if (openApp) {
-            Intent launch = context.getPackageManager().getLaunchIntentForPackage(
-                context.getPackageName());
-            if (launch != null) {
-                builder.setContentIntent(
-                    android.app.PendingIntent.getActivity(context, request, launch,
-                        android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                            | android.app.PendingIntent.FLAG_IMMUTABLE));
-            }
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(
+            context.getPackageName());
+        if (launch != null) {
+            launch.putExtra(Alarms.OPEN, spec.optString("open"));
+            builder.setContentIntent(
+                android.app.PendingIntent.getActivity(context, request, launch,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                        | android.app.PendingIntent.FLAG_IMMUTABLE));
         }
         manager.notify(request,
             builder.setSmallIcon(icon)

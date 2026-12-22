@@ -107,6 +107,7 @@ final class DailyAlarms {
                     .put("rc", rc)
                     .put("title", request.getString("title"))
                     .put("text", request.getString("text"))
+                    .put("open", request.optString("open"))
                     .put("hour", hour)
                     .put("minute", minute)
                     .put("availableAfter", availableAfter)
@@ -257,7 +258,7 @@ final class DailyAlarms {
             Alarms.write(context, state);
             arm(context, id, spec);
             if (deliver) {
-                AlarmReceiver.notify(context, spec, true);
+                AlarmReceiver.notify(context, spec);
             }
         } catch (IOException | JSONException | RuntimeException failure) {
             // A future boot, time change or app open will retry the stored rules.

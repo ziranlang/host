@@ -127,10 +127,14 @@ with `daily-opened`, and `opened` can mark the date in the same call that
 creates the rule. `suppressWhenFocused` suppresses delivery while the app
 window has focus. `daily-cancel` removes just the rule with the supplied ID.
 `daily-status` and `daily-authorize` report or request notification permission.
-Register `AlarmReceiver` and `BootReceiver` in the manifest. Subscribe the
-latter to boot, time changes, time-zone changes and package replacement to
-re-arm the persisted daily rules. One-shot alarms retain their existing
+Register `AlarmReceiver` and `BootReceiver` in the manifest; without them no
+alarm arrives. Subscribe the latter to boot, time changes, time-zone changes
+and package replacement. Daily rules are re-armed on all four, one-shot alarms
+on boot and package replacement. One-shot alarms retain their existing
 exact-alarm permission and request format.
+
+Tapping a notification opens the app. An alarm can carry an `open` text; after
+the tap `op: "opened"` returns it once as `open`, so the app can lead there.
 
 The `host` entry exports `service(name)` and `valueService(name)` through
 thin C native bindings. These bind providers already registered by an embedding

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tapping an Android reminder opens the app, and `opened` tells it which target
+  the reminder named. One-shot reminders are set again after an app update.
 - Decode alarm requests and encode status with the JSON module's raw-data codec.
 - Seek C streams with 64-bit positions on Windows and every 64-bit target,
   as LuaJIT does, instead of C's `long`.

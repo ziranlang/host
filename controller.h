@@ -138,6 +138,8 @@ static inline int zx_controller_vibrate(ZxController *c, double low, double high
 
 static inline int zx_controller_count(void) {
   if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER)) {
+    /* SDL would turn SIGTERM and SIGINT into an event that nobody reads here. */
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0) {
       return 0;
     }

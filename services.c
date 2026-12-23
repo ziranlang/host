@@ -10,6 +10,7 @@ typedef struct Service {
   void *state;
   void (*dispose)(void *);
   void (*flush)(void *);
+  ZxServiceWindow window;
 } Service;
 
 static Service *lookup_service(ZxRuntime *r, ZxValue name, int values) {
@@ -71,6 +72,14 @@ static void flush_services(ZxRuntime *r) {
   }
 }
 
+static void window_state(ZxRuntime *r, const char *state) {
+  for (Service *s = r->service_host; s; s = s->next) {
+    if (s->window) {
+      s->window(r, s->state, state);
+    }
+  }
+}
+
 static void register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
                              void *state, void (*dispose)(void *), int values) {
   for (Service *s = r->service_host; s; s = s->next) {
@@ -108,6 +117,18 @@ void zx_register_service(ZxRuntime *r, const char *name, ZxServiceCall call,
 void zx_register_value_service(ZxRuntime *r, const char *name, ZxServiceCall call,
                                void *state, void (*dispose)(void *)) {
   register_service(r, name, call, state, dispose, 1);
+}
+
+void zx_register_service_window(ZxRuntime *r, const char *name,
+                                ZxServiceWindow window) {
+  for (Service *s = r->service_host; s; s = s->next) {
+    if (!s->values && !strcmp(s->name, name)) {
+      s->window = window;
+      r->window_state = window_state;
+      return;
+    }
+  }
+  zx_error("unknown host service: %s", name);
 }
 
 void zx_register_service_flush(ZxRuntime *r, const char *name, void (*flush)(void *)) {

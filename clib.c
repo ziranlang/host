@@ -668,24 +668,45 @@ static ZxValue host_setlocale(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return result ? text_value(r, result) : zx_void();
 }
 
-void zx_clib_register(ZxRuntime *r) {
-  static const struct {
-    const char *name;
-    ZxNative function;
-  } natives[] = {
-      {"host.stream", host_stream},       {"host.stream_info", host_stream_info},
-      {"host.fopen", host_fopen},         {"host.tmpfile", host_tmpfile},
-      {"host.popen", host_popen},         {"host.fclose", host_fclose},
-      {"host.fflush", host_fflush},       {"host.fwrite", host_fwrite},
-      {"host.fseek", host_fseek},         {"host.setvbuf", host_setvbuf},
-      {"host.fread", host_fread},         {"host.fgets", host_fgets},
-      {"host.fscanf", host_fscanf},       {"host.fpeek", host_fpeek},
-      {"host.remove", host_remove},       {"host.rename", host_rename},
-      {"host.tmpnam", host_tmpnam},       {"host.getenv", host_getenv},
-      {"host.system", host_system},       {"host.exit", host_exit},
-      {"host.setlocale", host_setlocale}, {"host.localtime", host_localtime}};
+static const struct {
+  const char *name;
+  ZxNative function;
+} clib_natives[] = {
+    {"host.stream", host_stream},       {"host.stream_info", host_stream_info},
+    {"host.fopen", host_fopen},         {"host.tmpfile", host_tmpfile},
+    {"host.popen", host_popen},         {"host.fclose", host_fclose},
+    {"host.fflush", host_fflush},       {"host.fwrite", host_fwrite},
+    {"host.fseek", host_fseek},         {"host.setvbuf", host_setvbuf},
+    {"host.fread", host_fread},         {"host.fgets", host_fgets},
+    {"host.fscanf", host_fscanf},       {"host.fpeek", host_fpeek},
+    {"host.remove", host_remove},       {"host.rename", host_rename},
+    {"host.tmpnam", host_tmpnam},       {"host.getenv", host_getenv},
+    {"host.system", host_system},       {"host.exit", host_exit},
+    {"host.setlocale", host_setlocale}, {"host.localtime", host_localtime}};
 
-  for (size_t i = 0; i < sizeof natives / sizeof natives[0]; i++) {
-    zx_register_native(r, natives[i].name, natives[i].function);
+#ifdef ZX_DIRECT_CLIB
+/* Use exactly the provider's registry when deciding whether a direct image
+ * needs the external pack. A shared prefix is insufficient. */
+int zx_clib_binding(const ZxHeap *name) {
+  for (size_t i = 0; i < sizeof clib_natives / sizeof clib_natives[0]; i++) {
+    const char *key = clib_natives[i].name;
+    size_t j = 0;
+    while (j < name->length && key[j] && name->text[j] == (unsigned char)key[j]) {
+      j++;
+    }
+    if (j == name->length && !key[j]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Keep the executable's entry distinct from a package's own registration. */
+void zx_clib_direct_register(ZxRuntime *r) {
+#else
+void zx_clib_register(ZxRuntime *r) {
+#endif
+  for (size_t i = 0; i < sizeof clib_natives / sizeof clib_natives[0]; i++) {
+    zx_register_native(r, clib_natives[i].name, clib_natives[i].function);
   }
 }

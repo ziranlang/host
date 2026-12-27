@@ -136,6 +136,14 @@ public final class Gatt {
 
     private JSONObject dispatch(String op, JSONObject request) throws JSONException {
         JSONObject reply = new JSONObject().put("ok", true);
+        if (op.equals("checkSelfPermission")) {
+            String permission = (String) request.get("permission");
+            return reply.put("result", context.checkSelfPermission(permission));
+        }
+        if (op.equals("checkBluetoothAddress")) {
+            String address = (String) request.get("address");
+            return reply.put("result", BluetoothAdapter.checkBluetoothAddress(address));
+        }
         if (op.equals("elapsedRealtime")) {
             return reply.put("result", SystemClock.elapsedRealtime());
         }

@@ -36,6 +36,29 @@ public final class GattTest extends Instrumentation {
                 ready.toString());
             result.putString("adapter", ready.toString());
             check(ready.getInt("sdkInt") == android.os.Build.VERSION.SDK_INT, "sdk");
+            for (String permission : new String[] {"android.permission.BLUETOOTH",
+                     "android.permission.BLUETOOTH_CONNECT",
+                     "android.permission.BLUETOOTH_SCAN",
+                     "android.permission.ACCESS_FINE_LOCATION"}) {
+                String request = new JSONObject()
+                                     .put("op", "checkSelfPermission")
+                                     .put("permission", permission)
+                                     .toString();
+                check(new JSONObject(client.call(request)).getInt("result")
+                        == getTargetContext().checkSelfPermission(permission),
+                    permission);
+            }
+            for (String address : new String[] {"00:11:22:33:AA:BB",
+                     "00:11:22:33:aa:bb", "00:11:22:33:44", "invalid", ""}) {
+                String request = new JSONObject()
+                                     .put("op", "checkBluetoothAddress")
+                                     .put("address", address)
+                                     .toString();
+                check(new JSONObject(client.call(request)).getBoolean("result")
+                        == android.bluetooth.BluetoothAdapter.checkBluetoothAddress(
+                            address),
+                    "address validation");
+            }
             long before = android.os.SystemClock.elapsedRealtime();
             long elapsed = new JSONObject(client.call("{\"op\":\"elapsedRealtime\"}"))
                                .getLong("result");
@@ -44,6 +67,8 @@ public final class GattTest extends Instrumentation {
                 "clock");
             check(ready.has("enabled") && ready.has("permitted"), ready.toString());
             String invalid = "IllegalArgumentException";
+            reject(client, "{\"op\":\"checkSelfPermission\"}", invalid);
+            reject(client, "{\"op\":\"checkBluetoothAddress\",\"address\":1}", invalid);
             reject(client, null, invalid);
             reject(client, new String(new char[2049]), invalid);
             reject(client, "{}{}", invalid);

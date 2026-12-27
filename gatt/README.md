@@ -9,7 +9,10 @@ sensor decoding. This provider never scans or changes adapter settings.
 Send flat JSON objects with `op`. Replies contain `ok` and either the fields
 below or an `error` exception name. `ready` returns `available`, `permitted`,
 `enabled` (false when permission is missing) and `sdkInt`. `elapsedRealtime`
-returns Android monotonic milliseconds in `result`.
+returns Android monotonic milliseconds in `result`. `checkSelfPermission` takes
+`permission` and returns Android’s integer permission status in `result` without
+requesting a grant. `checkBluetoothAddress` takes `address` and returns the
+platform validation result as a boolean without contacting the device.
 
 `{"op":"connect","address":"AA:BB:CC:DD:EE:FF","autoConnect":true,"transport":2}`
 returns a positive `handle`. Include that GATT `handle` on each operation below.

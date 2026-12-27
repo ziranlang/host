@@ -5,7 +5,7 @@
 - Record and play Android PCM streams, play alarm tones, handle audio focus changes and read accelerometer samples. Decode QR codes and linear barcodes from luminance frames.
 - Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications. Discover BLE monitors by service UUID and discard late scan results.
 - Use timed wake locks, vibration and toasts. Send Android broadcasts with URIs and typed extras to a package or a specific receiver in the same app.
-- Read Linux and Android process, thread, user, session and group identifiers.
+- Read Linux and Android system information, process IDs, limits, usage, scheduling data and POSIX timers without signal delivery. Read and set the calling thread name.
 
 - Keep dated Android reminders at local time when travelling with the app closed.
 

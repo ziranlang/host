@@ -1,0 +1,468 @@
+#ifndef ZIRAN_HOST_PROCESS_INFO_H
+#define ZIRAN_HOST_PROCESS_INFO_H
+
+/* Read the host at the time of the request. Keep native structures and
+ * pointers in the provider. The C frontend supplies the target constants,
+ * layouts and return conventions. */
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include <dirent.h>
+#include <sched.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/sysinfo.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+
+static ZxValue process_numbers(ZxRuntime *r, const double *fields, size_t n) {
+  ZxValue values[19];
+  if (n >= sizeof values / sizeof *values) {
+    zx_error("host process reply is too large");
+  }
+  values[0] = zx_number(0);
+  for (size_t i = 0; i < n; i++) {
+    values[i + 1] = zx_number(fields[i]);
+  }
+  return zx_array(r, values, n + 1);
+}
+
+static ZxValue process_bytes(ZxRuntime *r, const void *data, size_t size) {
+  ZxValue values[] = {zx_number(0), bytes_value(r, data, size)};
+  return zx_array(r, values, 2);
+}
+
+/* Linux exposes distinct data and instruction caches in a per-CPU index.
+ * The libc constants do not portably report associativity. Read the three
+ * attributes from the same cache on CPU 0, as Android does. */
+static int cache_attribute(int index, const char *key, char value[32]) {
+  char path[128];
+  int n = snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu0/cache/index%d/%s",
+                   index, key);
+  if (n < 0 || (size_t)n >= sizeof path) {
+    return 0;
+  }
+  FILE *file = fopen(path, "re");
+  if (!file) {
+    return 0;
+  }
+  int read = fgets(value, 32, file) != NULL;
+  fclose(file);
+  if (read) {
+    value[strcspn(value, "\r\n")] = 0;
+  }
+  return read;
+}
+
+static long cache_value(int selector) {
+  static const char *const attributes[] = {"size", "ways_of_associativity",
+                                           "coherency_line_size"};
+  int group = selector / 3;
+  int level = group ? group : 1;
+  const char *type = group == 0 ? "Instruction" : group == 1 ? "Data" : "Unified";
+  for (int index = 0;; index++) {
+    char value[32];
+    if (!cache_attribute(index, "level", value)) {
+      return 0;
+    }
+    if (strtol(value, NULL, 10) != level || !cache_attribute(index, "type", value) ||
+        strcmp(type, value)) {
+      continue;
+    }
+    if (!cache_attribute(index, attributes[selector % 3], value)) {
+      return 0;
+    }
+    char *end;
+    long amount = strtol(value, &end, 10);
+    if (amount < 0 || amount == LONG_MAX || end == value) {
+      return 0;
+    }
+    if (!*end) {
+      return amount;
+    }
+    long unit = !strcmp(end, "K") ? 1024 : !strcmp(end, "M") ? 1048576 : 0;
+    return unit && amount <= LONG_MAX / unit ? amount * unit : 0;
+  }
+}
+
+/* Each index names a live libc query, independent of native selector numbers. */
+static ZxValue process_configuration(ZxRuntime *r, double selector) {
+  static const int keys[] = {
+      _SC_PAGESIZE, _SC_CLK_TCK,   _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN,
+      _SC_ARG_MAX,  _SC_CHILD_MAX, _SC_OPEN_MAX,
+  };
+
+  if (!(selector >= 0 && selector < sizeof keys / sizeof *keys &&
+        floor(selector) == selector)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  errno = 0;
+  long value = sysconf(keys[(size_t)selector]);
+  if (value == -1 && errno) {
+    return failure(r);
+  }
+  return process_numbers(r, (double[]){value}, 1);
+}
+
+static ZxValue process_affinity(ZxRuntime *r, pid_t pid, double size) {
+  if (!(size > 0 && size <= INT_MAX && floor(size) == size)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  unsigned char *bytes = malloc((size_t)size);
+  if (!bytes) {
+    return failure(r);
+  }
+  long written = syscall(SYS_sched_getaffinity, pid, (size_t)size, bytes);
+  if (written < 0) {
+    int error = errno;
+    free(bytes);
+    errno = error;
+    return failure(r);
+  }
+  ZxValue answer = process_bytes(r, bytes, (size_t)written);
+  free(bytes);
+  return answer;
+}
+#endif
+
+static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
+  (void)self;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  double kind = argument_number(args, n, 0, "host.machine");
+  if (kind == 0) {
+    struct utsname u = {0};
+    if (uname(&u)) {
+      return failure(r);
+    }
+    /* Linux and Android use six 65-byte fields. Serialize each explicitly. */
+    const char *names[] = {u.sysname, u.nodename, u.release,
+                           u.version, u.machine,  u.domainname};
+    char data[6][65] = {0};
+    for (size_t i = 0; i < 6; i++) {
+      memcpy(data[i], names[i], strnlen(names[i], 64));
+    }
+    return process_bytes(r, data, sizeof data);
+  }
+  if (kind == 1) {
+    struct sysinfo info;
+    if (sysinfo(&info)) {
+      return failure(r);
+    }
+    double fields[] = {info.uptime,    info.loads[0], info.loads[1],  info.loads[2],
+                       info.totalram,  info.freeram,  info.sharedram, info.bufferram,
+                       info.totalswap, info.freeswap, info.procs,     info.totalhigh,
+                       info.freehigh,  info.mem_unit};
+    return process_numbers(r, fields, sizeof fields / sizeof *fields);
+  }
+  if (kind == 2) {
+    return process_configuration(r, argument_number(args, n, 1, "host.machine"));
+  }
+  if (kind == 3) {
+    /* Report directory discovery separately from an unavailable cache level. */
+    double fields[16] = {0};
+    DIR *dir = opendir("/sys/devices/system/cpu/cpu0/cache");
+    if (!dir) {
+      fields[0] = errno;
+    } else {
+      closedir(dir);
+      for (int i = 0; i < 15; i++) {
+        fields[i + 1] = cache_value(i);
+      }
+    }
+    return process_numbers(r, fields, 16);
+  }
+  errno = EINVAL;
+#else
+  (void)args;
+  (void)n;
+  errno = ENOSYS;
+#endif
+  return failure(r);
+}
+
+static ZxValue host_scheduler(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t n) {
+  (void)self;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  double kind = argument_number(args, n, 0, "host.scheduler");
+  double id = argument_number(args, n, 1, "host.scheduler");
+  if (!(id >= INT32_MIN && id <= INT32_MAX && floor(id) == id)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  pid_t pid = (pid_t)id;
+  if (kind == 0) {
+    int policy = sched_getscheduler(pid);
+    if (policy < 0) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){policy}, 1);
+  }
+  if (kind == 1) {
+    struct sched_param p;
+    if (sched_getparam(pid, &p)) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){p.sched_priority}, 1);
+  }
+  if (kind == 2) {
+    struct timespec t;
+    if (sched_rr_get_interval(pid, &t)) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){(double)t.tv_sec, (double)t.tv_nsec}, 2);
+  }
+  if (kind == 3) {
+    int cpu = sched_getcpu();
+    if (cpu < 0) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){cpu}, 1);
+  }
+  if (kind == 4) {
+    return process_affinity(r, pid, argument_number(args, n, 2, "host.scheduler"));
+  }
+  /* prctl names the calling thread and never accepts a caller-selected PID. */
+  if (kind == 6 || kind == 7) {
+    char name[16] = {0};
+    if (pid != 0) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    if (kind == 6) {
+      if (prctl(PR_GET_NAME, name, 0L, 0L, 0L)) {
+        return failure(r);
+      }
+      return process_bytes(r, name, sizeof name);
+    }
+    if (n != 3 || args[2].type != ZX_ARRAY || args[2].heap->length >= sizeof name) {
+      errno = ERANGE;
+      return failure(r);
+    }
+    size_t length = args[2].heap->length;
+    for (size_t i = 0; i < length; i++) {
+      ZxValue value = zx_get(r, args[2], zx_number(i));
+      if (value.type != ZX_NUMBER || !(value.number > 0 && value.number <= 255 &&
+                                       floor(value.number) == value.number)) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      name[i] = (char)(unsigned char)value.number;
+    }
+    if (prctl(PR_SET_NAME, name, 0L, 0L, 0L)) {
+      return failure(r);
+    }
+    return process_numbers(r, NULL, 0);
+  }
+  if (kind == 5) {
+    if (sched_yield()) {
+      return failure(r);
+    }
+    return process_numbers(r, NULL, 0);
+  }
+  errno = EINVAL;
+#else
+  (void)args;
+  (void)n;
+  errno = ENOSYS;
+#endif
+  return failure(r);
+}
+
+static ZxValue host_resources(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t n) {
+  (void)self;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  double kind = argument_number(args, n, 0, "host.resources");
+  double selector = argument_number(args, n, 1, "host.resources");
+  if (!(selector >= INT32_MIN && selector <= INT32_MAX &&
+        floor(selector) == selector)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  int key = (int)selector;
+  if (kind == 0) {
+    struct rlimit64 limit;
+    if (getrlimit64(key, &limit)) {
+      return failure(r);
+    }
+    /* Preserve all bits of both limits, including the infinity sentinel. */
+    return process_numbers(
+        r,
+        (double[]){(uint32_t)limit.rlim_cur, (uint32_t)(limit.rlim_cur >> 32),
+                   (uint32_t)limit.rlim_max, (uint32_t)(limit.rlim_max >> 32)},
+        4);
+  }
+  if (kind == 1) {
+    double who = argument_number(args, n, 2, "host.resources");
+    if (!(who >= 0 && who <= UINT32_MAX && floor(who) == who)) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    errno = 0;
+    int value = getpriority(key, (id_t)who);
+    if (value == -1 && errno) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){value}, 1);
+  }
+  if (kind == 2) {
+    struct rusage u;
+    if (getrusage(key, &u)) {
+      return failure(r);
+    }
+    double fields[] = {(double)u.ru_utime.tv_sec,
+                       (double)u.ru_utime.tv_usec,
+                       (double)u.ru_stime.tv_sec,
+                       (double)u.ru_stime.tv_usec,
+                       u.ru_maxrss,
+                       u.ru_ixrss,
+                       u.ru_idrss,
+                       u.ru_isrss,
+                       u.ru_minflt,
+                       u.ru_majflt,
+                       u.ru_nswap,
+                       u.ru_inblock,
+                       u.ru_oublock,
+                       u.ru_msgsnd,
+                       u.ru_msgrcv,
+                       u.ru_nsignals,
+                       u.ru_nvcsw,
+                       u.ru_nivcsw};
+    return process_numbers(r, fields, sizeof fields / sizeof *fields);
+  }
+  if (kind == 3) {
+    struct tms times_used;
+    clock_t ticks = times(&times_used);
+    if (ticks == (clock_t)-1) {
+      return failure(r);
+    }
+    return process_numbers(r,
+                           (double[]){(double)ticks, (double)times_used.tms_utime,
+                                      (double)times_used.tms_stime,
+                                      (double)times_used.tms_cutime,
+                                      (double)times_used.tms_cstime},
+                           5);
+  }
+  errno = EINVAL;
+#else
+  (void)args;
+  (void)n;
+  errno = ENOSYS;
+#endif
+  return failure(r);
+}
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#include <signal.h>
+
+/* A kernel timer is scoped to its owning runtime. Never expose a native
+ * timer ID or arrange delivery to the host process or a host thread. */
+typedef struct {
+  timer_t id;
+  int open;
+} ClockTimer;
+
+static void release_clock_timer(void *data) {
+  ClockTimer *timer = data;
+  if (timer->open) {
+    timer_delete(timer->id);
+  }
+  free(timer);
+}
+
+static const ZxClass clock_timer_class = {"clock timer", release_clock_timer, NULL};
+
+static ZxValue start_clock_timer(ZxRuntime *r, double clock) {
+  if (!(clock >= 0 && clock <= INT_MAX && floor(clock) == clock)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  ClockTimer *timer = calloc(1, sizeof *timer);
+  if (!timer) {
+    return failure(r);
+  }
+  struct sigevent event = {0};
+  event.sigev_notify = SIGEV_NONE;
+  if (timer_create((clockid_t)clock, &event, &timer->id)) {
+    int error = errno;
+    free(timer);
+    errno = error;
+    return failure(r);
+  }
+  timer->open = 1;
+  ZxValue result[] = {zx_number(0),
+                      zx_userdata(r, &clock_timer_class, timer, zx_void())};
+  return zx_array(r, result, 2);
+}
+#endif
+
+static ZxValue host_clock_timer(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                size_t n) {
+  (void)self;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  double op = argument_number(args, n, 0, "host.clockTimer");
+  if (op == 0) {
+    return start_clock_timer(r, argument_number(args, n, 1, "host.clockTimer"));
+  }
+  ClockTimer *timer = n > 1 ? zx_userdata_data(args[1], &clock_timer_class) : NULL;
+  if (!timer || !timer->open) {
+    errno = EINVAL;
+    return failure(r);
+  }
+  if (op == 1) {
+    if (timer_delete(timer->id)) {
+      return failure(r);
+    }
+    timer->open = 0;
+    return process_numbers(r, NULL, 0);
+  }
+  if (op == 2) {
+    int count = timer_getoverrun(timer->id);
+    if (count < 0) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){count}, 1);
+  }
+  struct itimerspec out = {0};
+  if (op == 3) {
+    if (timer_gettime(timer->id, &out)) {
+      return failure(r);
+    }
+  } else if (op == 4) {
+    double flags = argument_number(args, n, 2, "host.clockTimer");
+    double seconds = argument_number(args, n, 3, "host.clockTimer");
+    double ns = argument_number(args, n, 4, "host.clockTimer");
+    double interval = argument_number(args, n, 5, "host.clockTimer");
+    double sub = argument_number(args, n, 6, "host.clockTimer");
+    if (!(whole_long_long(flags) && flags >= INT_MIN && flags <= INT_MAX &&
+          whole_long_long(seconds) && seconds >= 0 && whole_long_long(interval) &&
+          interval >= 0 && ns >= 0 && ns < 1e9 && floor(ns) == ns && sub >= 0 &&
+          sub < 1e9 && floor(sub) == sub)) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    if (sizeof(time_t) == 4 && (seconds > INT32_MAX || interval > INT32_MAX)) {
+      errno = EOVERFLOW;
+      return failure(r);
+    }
+    struct itimerspec value = {.it_interval = {(time_t)interval, (long)sub},
+                               .it_value = {(time_t)seconds, (long)ns}};
+    if (timer_settime(timer->id, (int)flags, &value, &out)) {
+      return failure(r);
+    }
+  } else {
+    errno = EINVAL;
+    return failure(r);
+  }
+  double fields[] = {out.it_value.tv_sec, out.it_value.tv_nsec, out.it_interval.tv_sec,
+                     out.it_interval.tv_nsec};
+  return process_numbers(r, fields, 4);
+#else
+  (void)args;
+  (void)n;
+  errno = ENOSYS;
+  return failure(r);
+#endif
+}
+#endif

@@ -499,6 +499,8 @@ static ZxValue host_fpeek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_
 
 /* Files, environment and process -----------------------------------------*/
 
+#include "process_info.h"
+
 /* Snapshot identifiers at the point of use. Group membership and saved
  * IDs belong to the host and must never be inferred from each other. */
 static ZxValue host_identity(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -760,6 +762,10 @@ static const struct {
   const char *name;
   ZxNative function;
 } clib_natives[] = {{"host.identity", host_identity},
+                    {"host.clockTimer", host_clock_timer},
+                    {"host.machine", host_machine},
+                    {"host.scheduler", host_scheduler},
+                    {"host.resources", host_resources},
                     {"host.stream", host_stream},
                     {"host.stream_info", host_stream_info},
                     {"host.fopen", host_fopen},

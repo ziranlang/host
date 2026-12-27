@@ -54,6 +54,35 @@ Requests 3 and 4 take a PID and read the process group or session. Request 5
 reads the supplementary groups. No operation changes identity or permissions.
 The provider uses system calls directly and bundles no upstream implementation.
 
+## System and process data
+
+These `clib.c` natives use the existing C host boundary on Linux and Android.
+They use kernel and libc queries directly, with no bundled dependency. They
+return an array beginning with zero on success or an errno and its message on
+failure. Other platforms report `ENOSYS`. The language adapter owns the
+public structures and constants. Guest images have no access to these calls.
+
+- `host.machine(kind, selector)` returns the six 65-byte system name fields
+  for kind 0 and uptime, three scaled loads, memory and process counters for
+  kind 1. Kind 2 reads the page size, clock ticks, CPU counts, argument size,
+  or process and file limits. Kind 3 returns the CPU 0 cache discovery error
+  and 15 cache attributes. Linux cache indices expose associativity even
+  when libc does not.
+- `host.clockTimer(op, value, ...)` creates a kernel timer with `SIGEV_NONE`
+  for operation 0 and a clock ID. Operations 1–4 take its opaque handle and
+  delete it, read overruns, read the current state or set a deadline and
+  return the old state. Durations carry seconds and nanoseconds separately.
+  The handle releases any open timer when collected.
+- `host.scheduler(kind, pid, size)` reads the policy, priority, round-robin
+  interval, running CPU or affinity bytes for kinds 0 through 4. Kind 5 yields
+  the calling thread. With PID zero, kind 6 returns the calling thread's
+  16-byte name and kind 7 takes an array of up to 15 nonzero bytes in place
+  of `size` to set its name. These calls never change scheduling policy.
+- `host.resources(kind, key, id)` reads the resource limit, priority, usage
+  or process times for kinds 0 through 3. Each limit is sent as low and high
+  32-bit words to preserve the infinity value exactly. `id` selects the
+  process, group or user for priority queries.
+
 ## C providers
 
 A provider can declare one C implementation for all three hosts.

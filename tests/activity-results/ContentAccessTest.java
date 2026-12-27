@@ -11,8 +11,11 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -83,6 +86,47 @@ public final class ContentAccessTest extends ContentProvider {
         check(response.getBoolean("ok"), op + " -> " + response);
         return response.get("value");
     }
+    private static void verifyZip(ContentAccess access, File target, String body)
+        throws Exception {
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(target))) {
+            zip.putNextEntry(new ZipEntry("other.bin"));
+            zip.write(new byte[8193]);
+            zip.putNextEntry(new ZipEntry("sleep-export.csv"));
+            zip.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        Object stream = invoke(access, "input", "uri", DOCUMENT.toString());
+        invoke(access, "buffered", "id", stream);
+        invoke(access, "mark", "id", stream, "limit", 4);
+        for (int value : new int[] { 0x50, 0x4b, 3, 4 })
+            check((int) invoke(access, "readByte", "id", stream) == value, "ZIP magic");
+        invoke(access, "reset", "id", stream);
+        invoke(access, "zip", "id", stream);
+        check("other.bin".equals(invoke(access, "nextEntry", "id", stream)), "first entry");
+        int total = 0;
+        while (true) {
+            Object block = invoke(access, "read", "id", stream, "length", 8192);
+            if (block == JSONObject.NULL)
+                break;
+            int count = ((JSONArray) block).length();
+            check(count > 0 && count <= 8192, "entry block size");
+            total += count;
+        }
+        check(total == 8193, "skipped bytes");
+        check("sleep-export.csv".equals(invoke(access, "nextEntry", "id", stream)),
+            "CSV entry");
+        invoke(access, "reader", "id", stream);
+        check("Sleep diary 1".equals(invoke(access, "line", "id", stream)), "ZIP header");
+        check("Noche · 月".equals(invoke(access, "line", "id", stream)), "ZIP Unicode");
+        check(invoke(access, "line", "id", stream) == JSONObject.NULL, "entry EOF");
+        invoke(access, "close", "id", stream);
+
+        stream = invoke(access, "input", "uri", DOCUMENT.toString());
+        invoke(access, "zip", "id", stream);
+        invoke(access, "nextEntry", "id", stream);
+        invoke(access, "nextEntry", "id", stream);
+        check(invoke(access, "nextEntry", "id", stream) == JSONObject.NULL, "ZIP EOF");
+        invoke(access, "close", "id", stream);
+    }
     static void verify(Context context) throws Exception {
         ContentAccess access = new ContentAccess(context);
         File target = file(context);
@@ -138,6 +182,22 @@ public final class ContentAccessTest extends ContentProvider {
                 "end of cursor");
             invoke(access, "close", "id", cursor);
             stream = invoke(access, "input", "uri", uri);
+            invoke(access, "buffered", "id", stream);
+            invoke(access, "mark", "id", stream, "limit", 4);
+            check((int) invoke(access, "readByte", "id", stream) == 'S', "plain text");
+            invoke(access, "reset", "id", stream);
+            invoke(access, "reader", "id", stream);
+            StringBuilder characters = new StringBuilder();
+            while (true) {
+                JSONArray units = (JSONArray) invoke(access, "characters", "id", stream);
+                if (units.length() == 0)
+                    break;
+                for (int i = 0; i < units.length(); i++)
+                    characters.append((char) units.getInt(i));
+            }
+            check(body.contentEquals(characters), "UTF-16 and CRLF");
+            invoke(access, "close", "id", stream);
+            stream = invoke(access, "input", "uri", uri);
             invoke(access, "reader", "id", stream);
             check("Sleep diary 1".equals(invoke(access, "line", "id", stream)),
                 "header");
@@ -154,6 +214,7 @@ public final class ContentAccessTest extends ContentProvider {
                 !new JSONObject(access.call("{\"op\":\"input\",\"uri\":\"file:///\"}"))
                     .getBoolean("ok"),
                 "non-content URI");
+            verifyZip(access, target, body);
         } finally {
             access.close();
             Files.deleteIfExists(target.toPath());

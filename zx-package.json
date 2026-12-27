@@ -15,6 +15,7 @@
   },
   "hosts": {
     "include": [
+      "activity-lifecycle/",
       "activity-results/",
       "content-access/",
       "alarms/",

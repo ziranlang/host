@@ -1,0 +1,5 @@
+{
+  "prepare": "zx_activity_lifecycle_prepare",
+  "native": { "sources": ["native.c"] },
+  "android": { "sources": ["native.c"] }
+}

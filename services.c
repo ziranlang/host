@@ -73,8 +73,10 @@ static void flush_services(ZxRuntime *r) {
 }
 
 static void window_state(ZxRuntime *r, const char *state) {
+  int lifecycle = !strcmp(state, "started") || !strcmp(state, "stopped") ||
+                  !strcmp(state, "destroyed") || !strcmp(state, "created");
   for (Service *s = r->service_host; s; s = s->next) {
-    if (s->window) {
+    if (s->window && (!lifecycle || s->values)) {
       s->window(r, s->state, state);
     }
   }
@@ -119,16 +121,26 @@ void zx_register_value_service(ZxRuntime *r, const char *name, ZxServiceCall cal
   register_service(r, name, call, state, dispose, 1);
 }
 
-void zx_register_service_window(ZxRuntime *r, const char *name,
-                                ZxServiceWindow window) {
+static void register_window(ZxRuntime *r, const char *name, ZxServiceWindow window,
+                            int values) {
   for (Service *s = r->service_host; s; s = s->next) {
-    if (!s->values && !strcmp(s->name, name)) {
+    if (s->values == values && !strcmp(s->name, name)) {
       s->window = window;
       r->window_state = window_state;
       return;
     }
   }
   zx_error("unknown host service: %s", name);
+}
+
+void zx_register_service_window(ZxRuntime *r, const char *name,
+                                ZxServiceWindow window) {
+  register_window(r, name, window, 0);
+}
+
+void zx_register_service_lifecycle(ZxRuntime *r, const char *name,
+                                   ZxServiceWindow window) {
+  register_window(r, name, window, 1);
 }
 
 void zx_register_service_flush(ZxRuntime *r, const char *name, void (*flush)(void *)) {

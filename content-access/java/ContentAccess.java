@@ -6,6 +6,7 @@ import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.Closeable;
@@ -16,6 +17,8 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -148,17 +151,52 @@ public final class ContentAccess {
                     throw new IllegalArgumentException();
             }
         }
-        if (op.equals("reader") && item instanceof InputStream) {
-            handles.put(id,
-                new BufferedReader(
-                    new InputStreamReader((InputStream) item, StandardCharsets.UTF_8)));
-            return true;
+        if (item instanceof InputStream) {
+            InputStream input = (InputStream) item;
+            switch (op) {
+                case "buffered":
+                    if (!(input instanceof BufferedInputStream))
+                        handles.put(id, new BufferedInputStream(input));
+                    return true;
+                case "mark":
+                    input.mark(integer(request, "limit"));
+                    return true;
+                case "reset":
+                    input.reset();
+                    return true;
+                case "readByte":
+                    return input.read();
+                case "zip":
+                    handles.put(id, new ZipInputStream(input));
+                    return true;
+                case "nextEntry": {
+                    if (!(input instanceof ZipInputStream))
+                        throw new IllegalArgumentException();
+                    ZipEntry entry = ((ZipInputStream) input).getNextEntry();
+                    return entry == null ? JSONObject.NULL : entry.getName();
+                }
+                case "reader":
+                    handles.put(id, new BufferedReader(
+                        new InputStreamReader(input, StandardCharsets.UTF_8)));
+                    return true;
+                default:
+                    break;
+            }
         }
         if (op.equals("writer") && item instanceof OutputStream) {
             handles.put(id,
                 new BufferedWriter(new OutputStreamWriter(
                     (OutputStream) item, StandardCharsets.UTF_8)));
             return true;
+        }
+        if (item instanceof BufferedReader && op.equals("characters")) {
+            // Preserve individual UTF-16 units even across a surrogate pair boundary.
+            char[] units = new char[2048];
+            int count = ((BufferedReader) item).read(units);
+            JSONArray data = new JSONArray();
+            for (int i = 0; i < count; i++)
+                data.put((int) units[i]);
+            return data;
         }
         if (item instanceof BufferedReader && op.equals("line")) {
             String line = ((BufferedReader) item).readLine();

@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Open Android document and ringtone pickers, retain folder access and read or write backup streams.
+- Read ZIP entries from Android documents and track activity lifetimes. Open Android document and ringtone pickers, retain folder access and read or write backup streams.
 - Schedule and cancel Android alarms with immutable pending intents, start and stop private services and deliver notification actions through their original pending intents.
 - Record and play Android PCM streams, play alarm tones, handle audio focus changes and read accelerometer samples. Decode QR codes and linear barcodes from luminance frames.
 - Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications. Discover BLE monitors by service UUID and discard late scan results.

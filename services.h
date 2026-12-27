@@ -11,6 +11,8 @@ void zx_register_service_flush(ZxRuntime *, const char *, void (*)(void *));
    the services flush: "background", "active", "blur" or "focus". */
 typedef void (*ZxServiceWindow)(ZxRuntime *, void *, const char *state);
 void zx_register_service_window(ZxRuntime *, const char *, ZxServiceWindow);
+/* A value provider can also observe Android start, stop and destruction. */
+void zx_register_service_lifecycle(ZxRuntime *, const char *, ZxServiceWindow);
 /* Value bindings carry VM values within the calling runtime. A provider must
    explicitly register this contract and own any cross-runtime transfer. */
 void zx_register_value_service(ZxRuntime *, const char *, ZxServiceCall, void *,

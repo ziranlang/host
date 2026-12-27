@@ -48,6 +48,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
                 continue;
             }
             if (spec.optInt("rc", -1) == rc && fired == null) {
+                // An old broadcast may already be queued when travel moves
+                // this same request code to a later instant.
+                if (spec.has("localDate") && spec.optLong("at") > System.currentTimeMillis()) {
+                    return;
+                }
                 fired = spec;
             } else {
                 kept.put(spec);

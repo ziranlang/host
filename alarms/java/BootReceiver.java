@@ -3,6 +3,8 @@ package com.ziran.modules;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import java.util.ArrayList;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -31,25 +33,52 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         DailyAlarms.rearm(context, state);
-        if (!lost) {
-            return;
-        }
         JSONArray alarms = state.optJSONArray("alarms");
         if (alarms == null) {
             return;
         }
         long now = System.currentTimeMillis();
-        for (int i = 0; i < alarms.length(); i++) {
-            JSONObject spec = alarms.optJSONObject(i);
-            if (spec == null || spec.optLong("at", 0) <= now) {
+        TimeZone zone = TimeZone.getDefault();
+        JSONArray kept = new JSONArray();
+        ArrayList<Integer> retired = new ArrayList<>();
+        boolean changed = false;
+        try {
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject spec = alarms.getJSONObject(i);
+                if (spec.has("localDate")) {
+                    long at = LocalAlarm.resolve(spec.getInt("localDate"),
+                        spec.getInt("localMinute"), zone);
+                    if (at <= now) {
+                        retired.add(spec.getInt("rc"));
+                        changed = true;
+                        continue;
+                    }
+                    if (at != spec.getLong("at")) {
+                        spec.put("at", at);
+                        changed = true;
+                    }
+                }
+                kept.put(spec);
+            }
+            if (changed) {
+                Alarms.write(context, state.put("alarms", kept));
+            }
+        } catch (Exception failure) {
+            return;
+        }
+        for (int rc : retired) {
+            Alarms.pending(context, rc).cancel();
+        }
+        for (int i = 0; i < kept.length(); i++) {
+            JSONObject spec = kept.optJSONObject(i);
+            if (spec == null || (!lost && !spec.has("localDate"))
+                || spec.optLong("at", 0) <= now) {
                 continue;
             }
             try {
                 Alarms.arm(context, spec);
-            } catch (SecurityException failure) {
-                // The reminder re-arms when the caller schedules again.
             } catch (Exception failure) {
-                // A stale specification is skipped.
+                // Retry on the next reschedule if exact alarms are denied.
             }
         }
     }

@@ -3,7 +3,7 @@
   "native": {"sources": ["linux.c"], "packages": ["gio-2.0"]},
   "android": {
     "sources": ["native.c"],
-    "java": ["java/Alarms.java", "java/DailyAlarms.java", "java/AlarmReceiver.java", "java/BootReceiver.java"],
+    "java": ["java/Alarms.java", "java/LocalAlarm.java", "java/DailyAlarms.java", "java/AlarmReceiver.java", "java/BootReceiver.java"],
     "permissions": [
       "android.permission.POST_NOTIFICATIONS",
       "android.permission.RECEIVE_BOOT_COMPLETED",

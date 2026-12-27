@@ -128,9 +128,12 @@ creates the rule. `suppressWhenFocused` suppresses delivery while the app
 window has focus. `daily-cancel` removes just the rule with the supplied ID.
 `daily-status` and `daily-authorize` report or request notification permission.
 Ziran adds `AlarmReceiver` and `BootReceiver` to the app's manifest. The latter
-hears boot, time changes, time-zone changes and package replacement. Daily rules are re-armed on all four, one-shot alarms
-on boot and package replacement. One-shot alarms retain their existing
-exact-alarm permission and request format.
+hears boot, time changes, time-zone changes and package replacement. Daily rules are re-armed on all four. Absolute one-shots are re-armed on boot
+and package replacement. A `replace` entry can also include `localDate`
+(YYYYMMDD) and `localMinute` (0–1439) matching `at` in the current zone.
+Android then re-arms it at that local time after travel, choosing the first
+instant of a fold and advancing through gaps within the same date. Missing
+dates and elapsed reminders are dropped.
 
 Tapping a notification opens the app. An alarm can carry an `open` text; after
 the tap `op: "opened"` returns it once as `open`, so the app can lead there.

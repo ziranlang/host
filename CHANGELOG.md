@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep dated Android reminders at local time when travelling with the app closed.
+
 - `zx_register_service_window` tells a service that the window goes to the background, before the services finish their writes.
 - Let SIGTERM and SIGINT end an app that uses gamepads on Linux.
 - `zx_java_class` finds a class of the Android app from any thread.

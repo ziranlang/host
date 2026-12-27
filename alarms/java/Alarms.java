@@ -251,6 +251,11 @@ public final class Alarms {
             if (!id.startsWith(prefix) || id.length() > 128 || at <= 0) {
                 return error("request");
             }
+            boolean local = spec.has("localDate") || spec.has("localMinute");
+            if (local && LocalAlarm.resolve(spec.getInt("localDate"),
+                    spec.getInt("localMinute"), TimeZone.getDefault()) != at) {
+                return error("request");
+            }
             String key = identity(spec);
             if (!considered.add(key)) {
                 return error("request");
@@ -263,7 +268,9 @@ public final class Alarms {
             JSONObject same = replaced.remove(key);
             if (same != null && same.getString("title").equals(title)
                 && same.getString("text").equals(text)
-                && same.optString("open").equals(open)) {
+                && same.optString("open").equals(open)
+                && same.optInt("localDate", -1) == spec.optInt("localDate", -1)
+                && same.optInt("localMinute", -1) == spec.optInt("localMinute", -1)) {
                 next.put(same);
                 retained.add(same);
             } else {
@@ -280,6 +287,10 @@ public final class Alarms {
                                            .put("text", text)
                                            .put("open", open)
                                            .put("rc", rc++);
+                if (local) {
+                    addedSpec.put("localDate", spec.getInt("localDate"))
+                        .put("localMinute", spec.getInt("localMinute"));
+                }
                 added.add(addedSpec);
                 next.put(addedSpec);
             }

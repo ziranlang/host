@@ -19,6 +19,7 @@
       "android.c",
       "android.h",
       "broadcasts/",
+      "started-services/",
       "gatt/",
       "pcm/",
       "c_service.c",

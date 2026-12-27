@@ -1,9 +1,7 @@
 # Changelog
-
 ## Unreleased
-
+- Schedule and cancel Android alarms with immutable pending intents, and start and stop private services.
 - Record and play Android PCM streams with device routing and static loops.
-
 - Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications.
 - Send Android broadcasts with typed extras to a package or a specific receiver in the same app.
 

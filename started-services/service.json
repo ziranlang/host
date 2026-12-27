@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_started_services_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/StartedServices.java"]
+  }
+}

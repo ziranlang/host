@@ -1,7 +1,9 @@
 package com.ziran.broadcasts.test;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.Instrumentation;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -29,7 +31,8 @@ public final class BroadcastTest extends Instrumentation {
     }
 
     public static final class PrivateReceiver extends BroadcastReceiver {
-        static final LinkedBlockingQueue<Intent> deliveries = new LinkedBlockingQueue<>();
+        static final LinkedBlockingQueue<Intent> deliveries =
+            new LinkedBlockingQueue<>();
 
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -38,8 +41,9 @@ public final class BroadcastTest extends Instrumentation {
     }
 
     private static void reject(Broadcasts service, JSONObject request) {
-        check(service.call(request.toString()).equals(
-            "{\"ok\":false,\"error\":\"IllegalArgumentException\"}"), request.toString());
+        check(service.call(request.toString())
+                  .equals("{\"ok\":false,\"error\":\"IllegalArgumentException\"}"),
+            request.toString());
     }
 
     private static void verifyExtras(Intent result) {
@@ -51,12 +55,115 @@ public final class BroadcastTest extends Instrumentation {
 
     private static void verifyComponent(Broadcasts service, JSONObject request,
         Context context, String action) throws InterruptedException {
-        check(service.call(request.toString()).equals("{\"ok\":true}"), request.toString());
+        check(service.call(request.toString()).equals("{\"ok\":true}"),
+            request.toString());
         Intent result = PrivateReceiver.deliveries.poll(5, TimeUnit.SECONDS);
-        check(result != null && new ComponentName(context, PrivateReceiver.class)
-                .equals(result.getComponent()), "private manifest receiver");
+        check(result != null
+                && new ComponentName(context, PrivateReceiver.class)
+                    .equals(result.getComponent()),
+            "private manifest receiver");
         check(java.util.Objects.equals(action, result.getAction()), "component action");
         verifyExtras(result);
+    }
+
+    public static final class Home extends Activity {}
+
+    private static JSONObject call(Broadcasts service, JSONObject message)
+        throws Exception {
+        JSONObject result = new JSONObject(service.call(message.toString()));
+        check(result.getBoolean("ok"), message + " -> " + result);
+        return result;
+    }
+
+    private static final int FLAGS =
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+
+    private JSONObject pending(String action, long due, boolean home) throws Exception {
+        JSONObject component =
+            new JSONObject()
+                .put("packageName", getTargetContext().getPackageName())
+                .put(
+                    "className", (home ? Home.class : PrivateReceiver.class).getName());
+        JSONObject extras = new JSONObject().put("due",
+            new JSONObject().put("type", "long").put("value", Long.toString(due)));
+        return new JSONObject()
+            .put("op", "pending")
+            .put("kind", home ? "activity" : "broadcast")
+            .put("requestCode", "0")
+            .put("flags", Integer.toString(FLAGS))
+            .put("intent",
+                new JSONObject()
+                    .put("component", component)
+                    .put("action", action)
+                    .put("extras", extras));
+    }
+
+    private void verifyAlarms() throws Exception {
+        Context context = getTargetContext();
+        AlarmManager alarms = context.getSystemService(AlarmManager.class);
+        long due = System.currentTimeMillis() + 7000;
+        AlarmManager.AlarmClockInfo before = alarms.getNextAlarmClock();
+        check(before == null || before.getTriggerTime() > due + 5000,
+            "another alarm is imminent");
+        Broadcasts service = new Broadcasts(context);
+        PendingIntent home = PendingIntent.getActivity(
+            context, 0, new Intent(context, Home.class), FLAGS);
+        PendingIntent fire = PendingIntent.getBroadcast(context, 0,
+            new Intent(context, PrivateReceiver.class).setAction("FIRE"), FLAGS);
+        PendingIntent wake = PendingIntent.getBroadcast(context, 0,
+            new Intent(context, PrivateReceiver.class).setAction("CHECK"), FLAGS);
+        try {
+            reject(service, pending("FIRE", 0, false).put("flags", "0"));
+            reject(service, pending("FIRE", 0, false).put("requestCode", "2147483648"));
+            JSONObject foreign = pending("FIRE", 0, false);
+            foreign.getJSONObject("intent")
+                .getJSONObject("component")
+                .put("packageName", "com.other");
+            reject(service, foreign);
+            reject(service, new JSONObject().put("op", "cancel").put("operation", "0"));
+            String first = call(service, pending("FIRE", 1, false)).getString("token");
+            String second =
+                call(service, pending("CHECK", 2, false)).getString("token");
+            String show = call(service, pending(null, 0, true)).getString("token");
+            check(!first.equals(second) && !first.equals(show), "pending identity");
+            JSONObject clock = new JSONObject()
+                                   .put("op", "setAlarmClock")
+                                   .put("show", show)
+                                   .put("operation", first)
+                                   .put("at", Long.toString(due));
+            call(service, clock);
+            AlarmManager.AlarmClockInfo next = alarms.getNextAlarmClock();
+            check(next != null && next.getTriggerTime() == due
+                    && home.equals(next.getShowIntent()),
+                "clock trigger and show intent");
+            JSONObject idle = new JSONObject()
+                                  .put("op", "setAndAllowWhileIdle")
+                                  .put("operation", second)
+                                  .put("at", Long.toString(due - 2500))
+                                  .put("type", "0");
+            call(service, idle);
+            call(service, idle.put("op", "setExactAndAllowWhileIdle"));
+            check(first.equals(call(service, pending("FIRE", 9007199254740993L, false))
+                          .getString("token")),
+                "extras changed pending identity");
+            service.close();
+            service = new Broadcasts(context);
+            String again = call(service, pending("CHECK", 3, false)).getString("token");
+            call(service, new JSONObject().put("op", "cancel").put("operation", again));
+            Intent delivered = PrivateReceiver.deliveries.poll(15, TimeUnit.SECONDS);
+            check(delivered != null && "FIRE".equals(delivered.getAction())
+                    && delivered.getLongExtra("due", 0) == 9007199254740993L,
+                "stale or canceled delivery");
+            check(PrivateReceiver.deliveries.poll(2, TimeUnit.SECONDS) == null,
+                "extra delivery");
+        } finally {
+            alarms.cancel(fire);
+            alarms.cancel(wake);
+            fire.cancel();
+            wake.cancel();
+            home.cancel();
+            service.close();
+        }
     }
 
     private void verify() throws Exception {
@@ -112,9 +219,10 @@ public final class BroadcastTest extends Instrumentation {
                 "package and action");
             verifyExtras(result);
 
-            JSONObject component = new JSONObject()
-                .put("packageName", target)
-                .put("className", PrivateReceiver.class.getName());
+            JSONObject component =
+                new JSONObject()
+                    .put("packageName", target)
+                    .put("className", PrivateReceiver.class.getName());
             Broadcasts rejecting = new Broadcasts(new ContextWrapper(context) {
                 @Override
                 public void sendBroadcast(Intent intent) {
@@ -128,12 +236,14 @@ public final class BroadcastTest extends Instrumentation {
             for (Object invalid : new Object[] {"bad", false, new JSONObject(),
                      new JSONObject().put("packageName", target),
                      new JSONObject().put("className", PrivateReceiver.class.getName()),
-                     new JSONObject().put("packageName", target + ".other")
+                     new JSONObject()
+                         .put("packageName", target + ".other")
                          .put("className", PrivateReceiver.class.getName())}) {
                 reject(rejecting, request.put("component", invalid));
             }
             request.put("component", component);
-            for (Object invalid : new Object[] {JSONObject.NULL, 7, "", " ", "bad name"}) {
+            for (Object invalid :
+                new Object[] {JSONObject.NULL, 7, "", " ", "bad name"}) {
                 component.put("className", invalid);
                 reject(rejecting, request);
             }
@@ -159,6 +269,8 @@ public final class BroadcastTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verify();
+            verifyAlarms();
+            result.putString("alarms", "PASS");
             result.putString("stream", "PASS package and private component broadcasts");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {

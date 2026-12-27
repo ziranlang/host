@@ -2,6 +2,7 @@
     package="com.ziran.broadcasts.test">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <application android:debuggable="true">
+        <activity android:name=".BroadcastTest$Home" android:exported="false" />
         <receiver android:name=".BroadcastTest$PrivateReceiver" android:exported="false" />
     </application>
     <instrumentation android:name="com.ziran.broadcasts.test.BroadcastTest"

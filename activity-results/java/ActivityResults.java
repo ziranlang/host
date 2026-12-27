@@ -1,10 +1,12 @@
 package com.ziran.modules;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
@@ -158,15 +160,74 @@ public final class ActivityResults {
         }
     }
 
-    // Registration and removal both run on the UI thread. Polls never wait on it.
-    private void launch(Pending job, Intent intent, boolean forResult) {
-        synchronized (this) {
-            if (closed || job.cancelled)
-                throw new IllegalStateException();
-        }
+    private synchronized Activity currentActivity(Pending job) {
+        if (closed || job.cancelled)
+            throw new IllegalStateException();
         Activity activity = window.get();
         if (activity == null || activity.isDestroyed() || activity.isFinishing())
             throw new IllegalStateException();
+        return activity;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static JSONObject currentIntent(Intent intent) throws JSONException {
+        if (intent == null)
+            throw new IllegalStateException();
+        JSONObject extras = new JSONObject();
+        Bundle bundle = intent.getExtras();
+        if (bundle != null) {
+            for (String key : bundle.keySet()) {
+                Object value = bundle.get(key);
+                String type;
+                if (value instanceof Long)
+                    type = "long";
+                else if (value instanceof Integer)
+                    type = "int";
+                else if (value instanceof Boolean)
+                    type = "boolean";
+                else if (value instanceof String)
+                    type = "string";
+                else if (value instanceof Uri)
+                    type = "uri";
+                else
+                    continue;
+                extras.put(key, new JSONObject().put("type", type).put("value",
+                    value instanceof Boolean ? value : value.toString()));
+            }
+        }
+        ComponentName component = intent.getComponent();
+        return new JSONObject()
+            .put("action", JSONObject.wrap(intent.getAction()))
+            .put("data", JSONObject.wrap(intent.getDataString()))
+            .put("flags", intent.getFlags())
+            .put("packageName", JSONObject.wrap(intent.getPackage()))
+            .put("component", component == null ? JSONObject.NULL
+                    : new JSONObject()
+                          .put("packageName", component.getPackageName())
+                          .put("className", component.getClassName()))
+            .put("extras", extras);
+    }
+
+    private void accessCurrent(Pending job, boolean finish) {
+        Activity activity = currentActivity(job);
+        if (finish) {
+            activity.finish();
+            job.reply = "{\"ok\":true}";
+            return;
+        }
+        try {
+            job.reply = new JSONObject()
+                            .put("ok", true)
+                            .put("intent", currentIntent(activity.getIntent()))
+                            .toString();
+        } catch (JSONException invalid) {
+            job.reply = error(invalid);
+        }
+    }
+
+    // Registration and removal both run on the UI thread. Polls never wait on it.
+    private void launch(Pending job, Intent intent, boolean forResult) {
+        Activity activity = currentActivity(job);
         if (!forResult) {
             activity.startActivity(intent);
             return;
@@ -217,6 +278,12 @@ public final class ActivityResults {
         try {
             JSONObject message = new JSONObject(request);
             String op = text(message.get("op"));
+            if (op.equals("currentIntent") || op.equals("finish")) {
+                if (!MainThread.run(() -> accessCurrent(job, op.equals("finish")),
+                        2, TimeUnit.SECONDS))
+                    throw new IllegalStateException();
+                return job.reply;
+            }
             if (op.equals("defaultTone") || op.equals("isDefaultTone")
                 || op.equals("toneTitle")) {
                 synchronized (this) {

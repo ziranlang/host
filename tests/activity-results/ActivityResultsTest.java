@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import com.ziran.app.ResultActivity;
@@ -20,7 +21,13 @@ public final class ActivityResultsTest extends Instrumentation {
         start();
     }
 
-    public static final class Home extends ResultActivity {}
+    public static final class Home extends ResultActivity {
+        @Override
+        public void finish() {
+            check(Looper.myLooper() == Looper.getMainLooper(), "finish thread");
+            super.finish();
+        }
+    }
 
     /**
      * Exercise Android's real activity result routing without opening a system picker.
@@ -157,6 +164,57 @@ public final class ActivityResultsTest extends Instrumentation {
             "closed service");
     }
 
+    private static void unavailable(ActivityResults service) throws Exception {
+        for (String op : new String[] {"currentIntent", "finish"}) {
+            JSONObject reply = new JSONObject(
+                service.call(new JSONObject().put("op", op).toString()));
+            check(!reply.getBoolean("ok")
+                    && "IllegalStateException".equals(reply.getString("error")),
+                op + " unavailable: " + reply);
+        }
+    }
+
+    private static void extra(JSONObject extras, String key, String type, Object value)
+        throws Exception {
+        JSONObject entry = extras.getJSONObject(key);
+        check(type.equals(entry.getString("type")) && value.equals(entry.get("value")),
+            key + " extra: " + entry);
+    }
+
+    private void verifyCurrent(Activity home) throws Exception {
+        AtomicReference<Activity> window = new AtomicReference<>();
+        ActivityResults service = new ActivityResults(getTargetContext(), window);
+        unavailable(service);
+        window.set(home);
+        ActivityResults closed = new ActivityResults(getTargetContext(), window);
+        closed.close();
+        unavailable(closed);
+        JSONObject request = new JSONObject().put("op", "currentIntent");
+        JSONObject intent = call(service, request).getJSONObject("intent");
+        JSONObject component = intent.getJSONObject("component");
+        check("test.ALARM".equals(intent.getString("action"))
+                && Home.class.getName().equals(component.getString("className"))
+                && getTargetContext().getPackageName().equals(
+                    component.getString("packageName")),
+            "launch identity");
+        JSONObject extras = intent.getJSONObject("extras");
+        extra(extras, "alarm", "long", "9223372036854775807");
+        extra(extras, "count", "int", "-2");
+        extra(extras, "enabled", "boolean", false);
+        extra(extras, "label", "string", "007");
+        extra(extras, "tone", "uri", "content://test/tone");
+        runOnMainSync(() -> home.setIntent(new Intent()));
+        JSONObject empty = call(service, request).getJSONObject("intent");
+        check(empty.get("action") == JSONObject.NULL
+                && empty.get("component") == JSONObject.NULL
+                && empty.getJSONObject("extras").length() == 0,
+            "updated intent");
+        call(service, new JSONObject().put("op", "finish"));
+        check(home.isFinishing(), "finish current activity");
+        unavailable(service);
+        service.close();
+    }
+
     @Override
     public void onStart() {
         Bundle report = new Bundle();
@@ -165,15 +223,22 @@ public final class ActivityResultsTest extends Instrumentation {
         try {
             ContentAccessTest.verify(getTargetContext());
             home = startActivitySync(new Intent(getTargetContext(), Home.class)
+                    .setAction("test.ALARM")
+                    .putExtra("alarm", Long.MAX_VALUE)
+                    .putExtra("count", -2)
+                    .putExtra("enabled", false)
+                    .putExtra("label", "007")
+                    .putExtra("tone", Uri.parse("content://test/tone"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             verify(
                 new ActivityResults(getTargetContext(), new AtomicReference<>(home)));
+            verifyCurrent(home);
             report.putString("stream", "PASS activity results");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", android.util.Log.getStackTraceString(failure));
         } finally {
-            if (home != null)
+            if (home != null && !home.isFinishing())
                 runOnMainSync(home::finish);
             finish(code, report);
         }

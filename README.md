@@ -297,3 +297,19 @@ watcher (GLib 2.84, LGPL-2.1-or-later), shared with the tray implementation,
 for the freedesktop Desktop Notifications `Notify` method. Timing and D-Bus
 calls run outside the UI thread. The ZX JSON decoder reads the same request
 format as the Android provider.
+
+## Android activity-results
+
+The existing window service handles both requests on Android's UI thread.
+`{"op":"currentIntent"}` returns `{"ok":true,"intent":...}` from the current
+activity's `getIntent()`. The intent contains nullable strings `action`, `data`
+and `packageName`, integer `flags`, a nullable `component` with `packageName`
+and `className`, and an `extras` object keyed by extra name. Each entry uses the
+same `{type,value}` format as `start` and `launch`. Types `int` and `long` use
+signed decimal strings to preserve every bit. Types `string` and `uri` use
+strings and `boolean` uses a JSON boolean. Null and unsupported extras are omitted.
+
+`{"op":"finish"}` returns `{"ok":true}` after calling `Activity.finish()`.
+Both requests return `{"ok":false,"error":"IllegalStateException"}` for a closed
+service or a missing, finishing or destroyed activity. Reading a missing intent
+returns the same error.

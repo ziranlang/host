@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import com.ziran.app.ZxNotifications;
 import java.util.ArrayList;
 import java.util.Iterator;
 import org.json.JSONException;
@@ -138,7 +139,11 @@ public final class Broadcasts {
     }
 
     private PendingIntent token(JSONObject message, String field) throws JSONException {
-        int index = Integer.parseInt(decimal(message.get(field)));
+        return token(decimal(message.get(field)));
+    }
+
+    private PendingIntent token(String handle) {
+        int index = Integer.parseInt(handle);
         if (index < 0 || index >= tokens.size()) {
             throw new IllegalArgumentException();
         }
@@ -221,6 +226,14 @@ public final class Broadcasts {
             JSONObject message = new JSONObject(request);
             if (message.has("op")) {
                 String op = string(message.get("op"));
+                if (op.equals("channel") || op.equals("notify")
+                    || op.equals("foreground") || op.equals("cancelNotification")) {
+                    if (Build.VERSION.SDK_INT < 26) {
+                        throw new IllegalStateException();
+                    }
+                    ZxNotifications.dispatch(context, message, this::token);
+                    return "{\"ok\":true}";
+                }
                 if (op.equals("startService") || op.equals("startForegroundService")
                     || op.equals("stopService")) {
                     return service(op, message);

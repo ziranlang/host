@@ -5,8 +5,14 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import com.ziran.app.BroadcastMessage;
+import com.ziran.app.ZxAudioFocus;
+import com.ziran.app.ZxMediaPlayer;
 import com.ziran.app.ZxNotifications;
+import com.ziran.app.ZxPower;
+import com.ziran.app.ZxSensors;
 import java.util.ArrayList;
 import java.util.Iterator;
 import org.json.JSONException;
@@ -15,9 +21,17 @@ import org.json.JSONObject;
 /** Send broadcasts and schedule alarms with immutable same-app pending intents. */
 public final class Broadcasts {
     private final Context context;
+    private final ZxPower power;
+    private final ZxMediaPlayer player;
+    private final ZxSensors sensors;
+    private final ZxAudioFocus focus;
 
     public Broadcasts(Context context) {
         this.context = context;
+        power = new ZxPower(context);
+        player = new ZxMediaPlayer(context);
+        sensors = new ZxSensors(context);
+        focus = new ZxAudioFocus(context);
     }
 
     private static String string(Object value) {
@@ -39,6 +53,10 @@ public final class Broadcasts {
         throws JSONException {
         Object value = extra.get("value");
         switch (string(extra.get("type"))) {
+            case "data":
+                BroadcastMessage.putDataExtra(
+                    intent, key, extra.getJSONObject("value"));
+                break;
             case "string":
                 intent.putExtra(key, string(value));
                 break;
@@ -86,6 +104,9 @@ public final class Broadcasts {
             throw new IllegalArgumentException();
         }
         intent.setPackage(target);
+        if (!message.isNull("data")) {
+            intent.setData(Uri.parse(string(message.get("data"))));
+        }
         JSONObject extras = message.getJSONObject("extras");
         for (Iterator<String> keys = extras.keys(); keys.hasNext();) {
             String key = keys.next();
@@ -226,6 +247,54 @@ public final class Broadcasts {
             JSONObject message = new JSONObject(request);
             if (message.has("op")) {
                 String op = string(message.get("op"));
+                if (op.equals("audioFocus"))
+                    return focus.dispatch(message.getJSONObject("request").toString());
+                if (op.equals("focusEvents"))
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("events", new org.json.JSONArray(focus.drain()))
+                        .toString();
+                if (op.equals("sensors"))
+                    return sensors.dispatch(
+                        message.getJSONObject("request").toString());
+                if (op.equals("sensorEvents"))
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("events", new org.json.JSONArray(sensors.drain()))
+                        .toString();
+                if (op.equals("mediaPlayer"))
+                    return player.dispatch(message.getJSONObject("request").toString());
+                if (op.equals("mediaEvents"))
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("events", new org.json.JSONArray(player.drain()))
+                        .toString();
+                if (op.equals("defaultAlarm"))
+                    return new JSONObject()
+                        .put("ok", true)
+                        .put("uri",
+                            android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI
+                                .toString())
+                        .toString();
+                if (op.equals("wakeAcquire") || op.equals("wakeHeld")
+                    || op.equals("wakeRelease") || op.equals("vibrate")
+                    || op.equals("cancelVibration")) {
+                    return power.dispatch(message);
+                }
+                if (op.equals("toast")) {
+                    String text = string(message.get("text"));
+                    int duration = message.getInt("duration");
+                    if (duration != android.widget.Toast.LENGTH_SHORT
+                        && duration != android.widget.Toast.LENGTH_LONG)
+                        throw new IllegalArgumentException();
+                    if (!new android.os.Handler(android.os.Looper.getMainLooper())
+                            .post(()
+                                      -> android.widget.Toast
+                                          .makeText(context, text, duration)
+                                          .show()))
+                        throw new IllegalStateException();
+                    return new JSONObject().put("ok", true).toString();
+                }
                 if (op.equals("channel") || op.equals("notify")
                     || op.equals("foreground") || op.equals("cancelNotification")) {
                     if (Build.VERSION.SDK_INT < 26) {
@@ -254,5 +323,9 @@ public final class Broadcasts {
     public void close() {
         // Scheduled alarms must survive disposal of the image.
         tokens.clear();
+        power.close();
+        player.close();
+        sensors.close();
+        focus.close();
     }
 }

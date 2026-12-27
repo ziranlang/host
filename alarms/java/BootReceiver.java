@@ -33,6 +33,11 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         DailyAlarms.rearm(context, state);
+        rearm(context, state, lost);
+    }
+
+    // Both receivers hold the Alarms lock while reconciling the persisted queue.
+    static void rearm(Context context, JSONObject state, boolean lost) {
         JSONArray alarms = state.optJSONArray("alarms");
         if (alarms == null) {
             return;

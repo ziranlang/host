@@ -7,7 +7,7 @@
 - Use timed wake locks, vibration and toasts. Send Android broadcasts with URIs and typed extras to a package or a specific receiver in the same app.
 - Read Linux and Android system information, process IDs, limits, usage, scheduling data and POSIX timers without signal delivery. Read and set the calling thread name, query local network interfaces and use private pseudoterminals.
 
-- Keep dated Android reminders at local time when travelling with the app closed.
+- Keep dated Android reminders at local time even if the alarm arrives before Android reports travel.
 
 - `zx_register_service_window` tells a service that the window goes to the background, before the services finish their writes.
 - Let SIGTERM and SIGINT end an app that uses gamepads on Linux.

@@ -48,10 +48,18 @@ public final class AlarmReceiver extends BroadcastReceiver {
                 continue;
             }
             if (spec.optInt("rc", -1) == rc && fired == null) {
-                // An old broadcast may already be queued when travel moves
-                // this same request code to a later instant.
-                if (spec.has("localDate") && spec.optLong("at") > System.currentTimeMillis()) {
-                    return;
+                if (spec.has("localDate")) {
+                    // The alarm can arrive before the time-zone broadcast. Never
+                    // deliver at the old instant or lose the new one-shot.
+                    long local = LocalAlarm.resolve(spec.optInt("localDate"),
+                        spec.optInt("localMinute", -1), java.util.TimeZone.getDefault());
+                    if (local != spec.optLong("at")) {
+                        BootReceiver.rearm(context, state, false);
+                        return;
+                    }
+                    if (local > System.currentTimeMillis()) {
+                        return;
+                    }
                 }
                 fired = spec;
             } else {

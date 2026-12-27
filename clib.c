@@ -499,6 +499,9 @@ static ZxValue host_fpeek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_
 
 /* Files, environment and process -----------------------------------------*/
 
+#include "interfaces.h"
+#include "terminals.h"
+
 #include "process_info.h"
 
 /* Snapshot identifiers at the point of use. Group membership and saved
@@ -762,6 +765,8 @@ static const struct {
   const char *name;
   ZxNative function;
 } clib_natives[] = {{"host.identity", host_identity},
+                    {"host.interfaces", host_interfaces},
+                    {"host.terminal", host_terminal},
                     {"host.clockTimer", host_clock_timer},
                     {"host.machine", host_machine},
                     {"host.scheduler", host_scheduler},

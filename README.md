@@ -83,6 +83,23 @@ public structures and constants. Guest images have no access to these calls.
   32-bit words to preserve the infinity value exactly. `id` selects the
   process, group or user for priority queries.
 
+## Local interfaces and pseudoterminals
+
+`host.interfaces` looks up a name or index (0, 1) or returns a snapshot of
+names or addresses (2, 3). The list operations require Android API 24 or
+Linux. Names and socket addresses cross as copied byte strings. The C
+adapter allocates the public lists. The provider discards its native list
+before returning. It sends no network traffic.
+
+`host.terminal` opens a private master (0), opens its own slave (1), closes
+an endpoint (2) or unlocks it (3). The host keeps both descriptors private,
+uses `O_NOCTTY` and closes them on exec. Operations 4 through 7 read and write
+the Linux kernel termios and window size layouts. Operations 8 through 13
+drain, control flow, flush, send a break or query the foreground group or
+session. Operations 14 through 16 read bytes, write bytes or change the
+status flags. Only the last image alias closes a handle. Disposal releases
+any endpoints left open. These calls cannot address the launching terminal.
+
 ## C providers
 
 A provider can declare one C implementation for all three hosts.

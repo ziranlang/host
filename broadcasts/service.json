@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_broadcasts_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/Broadcasts.java"]
+  }
+}

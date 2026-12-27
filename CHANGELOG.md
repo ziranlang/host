@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Send Android broadcasts to a specified package with typed extras.
+
 - Read Linux and Android process, thread, user, session and group identifiers.
 
 - Keep dated Android reminders at local time when travelling with the app closed.

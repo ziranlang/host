@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_activity_results_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/ActivityResults.java"]
+  }
+}

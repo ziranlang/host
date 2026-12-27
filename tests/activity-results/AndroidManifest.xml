@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ziran.activityresults.test">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:debuggable="true">
+        <provider android:name="com.ziran.modules.ContentAccessTest" android:authorities="com.ziran.activityresults.test.documents" android:exported="false" />
+        <activity android:name="com.ziran.modules.ActivityResultsTest$Home" android:exported="false" />
+        <activity android:name="com.ziran.modules.ActivityResultsTest$ReturnActivity" android:exported="false" />
+    </application>
+    <instrumentation android:name="com.ziran.modules.ActivityResultsTest"
+        android:targetPackage="com.ziran.activityresults.test" />
+</manifest>

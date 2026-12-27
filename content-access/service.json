@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_content_access_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/ContentAccess.java"]
+  }
+}

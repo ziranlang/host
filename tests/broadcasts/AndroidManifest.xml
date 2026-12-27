@@ -1,7 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ziran.broadcasts.test">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
-    <application android:debuggable="true" />
+    <application android:debuggable="true">
+        <receiver android:name=".BroadcastTest$PrivateReceiver" android:exported="false" />
+    </application>
     <instrumentation android:name="com.ziran.broadcasts.test.BroadcastTest"
         android:targetPackage="com.ziran.broadcasts.test" />
 </manifest>

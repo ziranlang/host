@@ -6,7 +6,7 @@ import java.util.Iterator;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Submit one package-scoped broadcast. Success does not confirm receipt. */
+/** Submit a package or same-app component broadcast. Success does not confirm receipt. */
 public final class Broadcasts {
     private final Context context;
 
@@ -59,14 +59,29 @@ public final class Broadcasts {
                 throw new IllegalArgumentException();
             }
             JSONObject message = new JSONObject(request);
-            String action = string(message.get("action"));
-            String target = string(message.get("packageName"));
-            if (action.trim().isEmpty()
-                || !target.matches(
-                    "[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*")) {
+            boolean explicit = !message.isNull("component");
+            String action = explicit && message.isNull("action")
+                ? null : string(message.get("action"));
+            String target = explicit && message.isNull("packageName")
+                ? null : string(message.get("packageName"));
+            if (action != null && action.trim().isEmpty()) {
                 throw new IllegalArgumentException();
             }
-            Intent intent = new Intent(action).setPackage(target);
+            Intent intent = new Intent(action);
+            if (explicit) {
+                JSONObject component = message.getJSONObject("component");
+                String owner = string(component.get("packageName"));
+                String name = string(component.get("className"));
+                if (!owner.equals(context.getPackageName())
+                    || (target != null && !owner.equals(target))
+                    || !name.matches("[a-zA-Z_$][a-zA-Z0-9_$]*(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)*")) {
+                    throw new IllegalArgumentException();
+                }
+                intent.setClassName(owner, name);
+            } else if (!target.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*")) {
+                throw new IllegalArgumentException();
+            }
+            intent.setPackage(target);
             JSONObject extras = message.getJSONObject("extras");
             for (Iterator<String> keys = extras.keys(); keys.hasNext();) {
                 String key = keys.next();

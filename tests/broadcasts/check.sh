@@ -36,5 +36,5 @@ installed=$("${moto[@]}" shell pm list packages "$package")
 "${moto[@]}" install "$out/signed.apk"
 trap 'rm -rf "$out"; "${moto[@]}" uninstall "$package" || exit 1' EXIT
 timeout 60 "${moto[@]}" shell am instrument -w -r "$package/.BroadcastTest" | tee "$out/result"
-grep -Fx 'INSTRUMENTATION_RESULT: stream=PASS package-scoped broadcasts' "$out/result"
+grep -Fx 'INSTRUMENTATION_RESULT: stream=PASS package and private component broadcasts' "$out/result"
 grep -Fx 'INSTRUMENTATION_CODE: -1' "$out/result"

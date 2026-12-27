@@ -3,7 +3,9 @@ package com.ziran.broadcasts.test;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
@@ -24,6 +26,37 @@ public final class BroadcastTest extends Instrumentation {
         if (!condition) {
             throw new AssertionError(description);
         }
+    }
+
+    public static final class PrivateReceiver extends BroadcastReceiver {
+        static final LinkedBlockingQueue<Intent> deliveries = new LinkedBlockingQueue<>();
+
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            deliveries.add(intent);
+        }
+    }
+
+    private static void reject(Broadcasts service, JSONObject request) {
+        check(service.call(request.toString()).equals(
+            "{\"ok\":false,\"error\":\"IllegalArgumentException\"}"), request.toString());
+    }
+
+    private static void verifyExtras(Intent result) {
+        check("sleep".equals(result.getStringExtra("event")), "string");
+        check(result.getLongExtra("timestamp", 0) == 9007199254740993L, "long");
+        check(result.getIntExtra("count", 0) == Integer.MIN_VALUE, "int");
+        check(!result.getBooleanExtra("active", true), "boolean");
+    }
+
+    private static void verifyComponent(Broadcasts service, JSONObject request,
+        Context context, String action) throws InterruptedException {
+        check(service.call(request.toString()).equals("{\"ok\":true}"), request.toString());
+        Intent result = PrivateReceiver.deliveries.poll(5, TimeUnit.SECONDS);
+        check(result != null && new ComponentName(context, PrivateReceiver.class)
+                .equals(result.getComponent()), "private manifest receiver");
+        check(java.util.Objects.equals(action, result.getAction()), "component action");
+        verifyExtras(result);
     }
 
     private void verify() throws Exception {
@@ -77,10 +110,43 @@ public final class BroadcastTest extends Instrumentation {
             check(result != null && target.equals(result.getPackage())
                     && action.equals(result.getAction()),
                 "package and action");
-            check("sleep".equals(result.getStringExtra("event")), "string");
-            check(result.getLongExtra("timestamp", 0) == 9007199254740993L, "long");
-            check(result.getIntExtra("count", 0) == Integer.MIN_VALUE, "int");
-            check(!result.getBooleanExtra("active", true), "boolean");
+            verifyExtras(result);
+
+            JSONObject component = new JSONObject()
+                .put("packageName", target)
+                .put("className", PrivateReceiver.class.getName());
+            Broadcasts rejecting = new Broadcasts(new ContextWrapper(context) {
+                @Override
+                public void sendBroadcast(Intent intent) {
+                    throw new AssertionError("invalid request sent " + intent);
+                }
+            });
+            reject(rejecting, request.put("action", JSONObject.NULL));
+            request.put("action", action);
+            reject(rejecting, request.put("packageName", JSONObject.NULL));
+            request.put("packageName", target);
+            for (Object invalid : new Object[] {"bad", false, new JSONObject(),
+                     new JSONObject().put("packageName", target),
+                     new JSONObject().put("className", PrivateReceiver.class.getName()),
+                     new JSONObject().put("packageName", target + ".other")
+                         .put("className", PrivateReceiver.class.getName())}) {
+                reject(rejecting, request.put("component", invalid));
+            }
+            request.put("component", component);
+            for (Object invalid : new Object[] {JSONObject.NULL, 7, "", " ", "bad name"}) {
+                component.put("className", invalid);
+                reject(rejecting, request);
+            }
+            component.put("className", PrivateReceiver.class.getName());
+            reject(rejecting, request.put("packageName", target + ".other"));
+            request.put("packageName", target);
+            reject(rejecting, request.put("action", " "));
+            rejecting.close();
+
+            request.put("action", action);
+            verifyComponent(service, request, context, action);
+            request.put("packageName", JSONObject.NULL).put("action", JSONObject.NULL);
+            verifyComponent(service, request, context, null);
             check(received.isEmpty(), "unexpected delivery");
         } finally {
             context.unregisterReceiver(receiver);
@@ -93,7 +159,7 @@ public final class BroadcastTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verify();
-            result.putString("stream", "PASS package-scoped broadcasts");
+            result.putString("stream", "PASS package and private component broadcasts");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", android.util.Log.getStackTraceString(failure));

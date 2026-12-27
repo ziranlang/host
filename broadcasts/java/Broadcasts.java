@@ -5,6 +5,9 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import com.ziran.app.BroadcastMessage;
@@ -15,6 +18,7 @@ import com.ziran.app.ZxPower;
 import com.ziran.app.ZxSensors;
 import java.util.ArrayList;
 import java.util.Iterator;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -239,6 +243,68 @@ public final class Broadcasts {
         return "{\"ok\":true}";
     }
 
+    private static int integer(Object value) {
+        if (!(value instanceof Integer)) {
+            throw new IllegalArgumentException();
+        }
+        return (Integer) value;
+    }
+
+    private ShortcutInfo shortcut(JSONObject item) throws JSONException {
+        String id = string(item.get("id"));
+        String label = string(item.get("shortLabel"));
+        int rank = integer(item.get("rank"));
+        Intent target = intent(item.getJSONObject("intent"));
+        if (target.getComponent() == null || target.getAction() == null || id.isEmpty()
+            || label.isEmpty() || rank < 0) {
+            throw new IllegalArgumentException();
+        }
+        ShortcutInfo.Builder builder = new ShortcutInfo.Builder(context, id)
+                                           .setShortLabel(label)
+                                           .setRank(rank)
+                                           .setIntent(target);
+        if (item.has("icon")) {
+            int icon = integer(item.get("icon"));
+            if (icon == 0)
+                throw new IllegalArgumentException();
+            builder.setIcon(Icon.createWithResource(context, icon));
+        }
+        return builder.build();
+    }
+
+    private String shortcuts(String op, JSONObject message) throws JSONException {
+        JSONObject reply = new JSONObject().put("ok", true);
+        ShortcutManager manager = Build.VERSION.SDK_INT >= 25
+            ? context.getSystemService(ShortcutManager.class)
+            : null;
+        if (op.equals("shortcutManager")) {
+            return reply.put("value", manager != null).toString();
+        }
+        if (manager == null)
+            throw new IllegalStateException();
+        if (op.equals("maxShortcutCountPerActivity")) {
+            return reply.put("value", manager.getMaxShortcutCountPerActivity())
+                .toString();
+        }
+        if (op.equals("dynamicShortcuts")) {
+            JSONArray items = new JSONArray();
+            for (ShortcutInfo info : manager.getDynamicShortcuts()) {
+                items.put(new JSONObject()
+                        .put("id", info.getId())
+                        .put("shortLabel", info.getShortLabel().toString())
+                        .put("rank", info.getRank()));
+            }
+            return reply.put("value", items).toString();
+        }
+        // Validate every explicit same-app intent before replacing the launcher list.
+        JSONArray items = message.getJSONArray("items");
+        ArrayList<ShortcutInfo> entries = new ArrayList<>();
+        for (int i = 0; i < items.length(); ++i) {
+            entries.add(shortcut(items.getJSONObject(i)));
+        }
+        return reply.put("value", manager.setDynamicShortcuts(entries)).toString();
+    }
+
     public String call(String request) {
         try {
             if (request == null) {
@@ -247,6 +313,12 @@ public final class Broadcasts {
             JSONObject message = new JSONObject(request);
             if (message.has("op")) {
                 String op = string(message.get("op"));
+                if (op.equals("shortcutManager")
+                    || op.equals("maxShortcutCountPerActivity")
+                    || op.equals("dynamicShortcuts")
+                    || op.equals("setDynamicShortcuts")) {
+                    return shortcuts(op, message);
+                }
                 if (op.equals("audioFocus"))
                     return focus.dispatch(message.getJSONObject("request").toString());
                 if (op.equals("focusEvents"))

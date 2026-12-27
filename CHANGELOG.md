@@ -1,12 +1,12 @@
 # Changelog
 ## Unreleased
+- Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.
 - Read Android launch intents and typed extras, finish activities, open document and ringtone pickers, retain folder access and stream backups and ZIP entries.
 - Schedule and cancel Android alarms with immutable pending intents, start and stop private services and deliver notification actions through their original pending intents.
 - Read and write Android PCM streams in blocking or nonblocking mode, play alarm tones, handle audio focus changes and read accelerometer samples. Decode QR codes and linear barcodes from luminance frames.
 - Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications. Discover BLE monitors by service UUID and discard late scan results.
 - Use timed wake locks, vibration and toasts. Send Android broadcasts with URIs and typed extras to a package or a specific receiver in the same app.
 - Read Linux and Android system information, process IDs, limits, usage, scheduling data and POSIX timers without signal delivery. Read and set the calling thread name, query local network interfaces and use private pseudoterminals.
-
 - Keep dated Android reminders at local time even if the alarm arrives before Android reports travel.
 
 - `zx_register_service_window` tells a service that the window goes to the background, before the services finish their writes.

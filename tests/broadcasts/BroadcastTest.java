@@ -10,11 +10,14 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.os.Build;
 import android.os.Bundle;
 import com.ziran.modules.Broadcasts;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class BroadcastTest extends Instrumentation {
@@ -96,6 +99,68 @@ public final class BroadcastTest extends Instrumentation {
                     .put("component", component)
                     .put("action", action)
                     .put("extras", extras));
+    }
+
+    private void verifyShortcuts() throws Exception {
+        Context context = getTargetContext();
+        Broadcasts service = new Broadcasts(context);
+        ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+        try {
+            check(call(service, new JSONObject().put("op", "shortcutManager"))
+                      .getBoolean("value"),
+                "service");
+            check(
+                call(service, new JSONObject().put("op", "maxShortcutCountPerActivity"))
+                        .getInt("value")
+                    == manager.getMaxShortcutCountPerActivity(),
+                "shortcut limit");
+            JSONObject intent =
+                pending("OPEN_LOG", 9007199254740993L, true).getJSONObject("intent");
+            JSONObject item = new JSONObject()
+                                  .put("id", "log")
+                                  .put("shortLabel", "Sleep log")
+                                  .put("rank", 0)
+                                  .put("icon", android.R.drawable.ic_media_play)
+                                  .put("intent", intent);
+            JSONObject set = new JSONObject()
+                                 .put("op", "setDynamicShortcuts")
+                                 .put("items", new JSONArray().put(item));
+            check(call(service, set).getBoolean("value"), "publish shortcut");
+            ShortcutInfo shortcut = manager.getDynamicShortcuts().get(0);
+            check("log".equals(shortcut.getId())
+                    && "OPEN_LOG".equals(shortcut.getIntent().getAction())
+                    && new ComponentName(context, Home.class)
+                        .equals(shortcut.getIntent().getComponent())
+                    && shortcut.getIntent().getLongExtra("due", 0L)
+                        == 9007199254740993L,
+                "shortcut target");
+            item.put("rank", 1.5);
+            reject(service, set);
+            item.put("rank", -1);
+            reject(service, set);
+            item.put("rank", 0).put("shortLabel", "Changed");
+            JSONObject invalid = new JSONObject(item.toString()).put("id", "foreign");
+            invalid.getJSONObject("intent")
+                .getJSONObject("component")
+                .put("packageName", "other.app");
+            set.getJSONArray("items").put(invalid);
+            reject(service, set);
+            JSONArray items =
+                call(service, new JSONObject().put("op", "dynamicShortcuts"))
+                    .getJSONArray("value");
+            check(items.length() == 1
+                    && "log".equals(items.getJSONObject(0).getString("id"))
+                    && "Sleep log".equals(
+                        items.getJSONObject(0).getString("shortLabel"))
+                    && items.getJSONObject(0).getInt("rank") == 0,
+                "atomic shortcut replacement");
+            check(call(service, set.put("items", new JSONArray())).getBoolean("value")
+                    && manager.getDynamicShortcuts().isEmpty(),
+                "clear shortcuts");
+        } finally {
+            manager.removeAllDynamicShortcuts();
+            service.close();
+        }
     }
 
     private void verifyAlarms() throws Exception {
@@ -269,6 +334,8 @@ public final class BroadcastTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verify();
+            verifyShortcuts();
+            result.putString("shortcuts", "PASS");
             verifyAlarms();
             result.putString("alarms", "PASS");
             result.putString("stream", "PASS package and private component broadcasts");

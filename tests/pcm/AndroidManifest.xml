@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ziran.pcm.test">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application android:debuggable="true" />
+    <instrumentation android:name="com.ziran.pcm.test.PcmTest"
+        android:targetPackage="com.ziran.pcm.test" />
+</manifest>

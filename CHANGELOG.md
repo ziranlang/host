@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record and play Android PCM streams with device routing and static loops.
+
 - Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications.
 - Send Android broadcasts to a specified package with typed extras.
 

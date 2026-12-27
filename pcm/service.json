@@ -1,0 +1,8 @@
+{
+  "prepare": "zx_pcm_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/Pcm.java"],
+    "permissions": ["android.permission.RECORD_AUDIO"]
+  }
+}

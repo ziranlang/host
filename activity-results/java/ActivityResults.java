@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import com.ziran.app.MainThread;
+import com.ziran.app.ResultActivity;
 import com.ziran.app.ResultHost;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -191,8 +192,11 @@ public final class ActivityResults {
                     type = "uri";
                 else
                     continue;
-                extras.put(key, new JSONObject().put("type", type).put("value",
-                    value instanceof Boolean ? value : value.toString()));
+                extras.put(key,
+                    new JSONObject()
+                        .put("type", type)
+                        .put("value",
+                            value instanceof Boolean ? value : value.toString()));
             }
         }
         ComponentName component = intent.getComponent();
@@ -201,10 +205,11 @@ public final class ActivityResults {
             .put("data", JSONObject.wrap(intent.getDataString()))
             .put("flags", intent.getFlags())
             .put("packageName", JSONObject.wrap(intent.getPackage()))
-            .put("component", component == null ? JSONObject.NULL
-                    : new JSONObject()
-                          .put("packageName", component.getPackageName())
-                          .put("className", component.getClassName()))
+            .put("component",
+                component == null ? JSONObject.NULL
+                                  : new JSONObject()
+                                        .put("packageName", component.getPackageName())
+                                        .put("className", component.getClassName()))
             .put("extras", extras);
     }
 
@@ -278,8 +283,24 @@ public final class ActivityResults {
         try {
             JSONObject message = new JSONObject(request);
             String op = text(message.get("op"));
+            if (op.equals("darkSystemBars")) {
+                Object status = message.get("statusBarStyle");
+                Object navigation = message.get("navigationBarStyle");
+                if (!(status instanceof Integer) || !(navigation instanceof Integer))
+                    throw new IllegalArgumentException();
+                if (!MainThread.run(() -> {
+                        Activity activity = currentActivity(job);
+                        if (!(activity instanceof ResultActivity))
+                            throw new IllegalStateException();
+                        ((ResultActivity) activity)
+                            .setDarkSystemBars((Integer) status, (Integer) navigation);
+                    }, 2, TimeUnit.SECONDS))
+                    throw new IllegalStateException();
+                return "{\"ok\":true}";
+            }
             if (op.equals("currentIntent") || op.equals("finish")) {
-                if (!MainThread.run(() -> accessCurrent(job, op.equals("finish")),
+                if (!MainThread.run(()
+                                        -> accessCurrent(job, op.equals("finish")),
                         2, TimeUnit.SECONDS))
                     throw new IllegalStateException();
                 return job.reply;

@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.view.View;
+import android.view.Window;
 import com.ziran.app.ResultActivity;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
@@ -100,11 +102,13 @@ public final class ActivityResultsTest extends Instrumentation {
             "save document");
         Intent tree = service.intent(new JSONObject()
                 .put("action", Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .put("flags", Intent.FLAG_GRANT_READ_URI_PERMISSION
+                .put("flags",
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                         | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 .put("initialUri", initial.toString()));
-        check(tree.getFlags() == (Intent.FLAG_GRANT_READ_URI_PERMISSION
-                  | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+        check(tree.getFlags()
+                == (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
             "tree grant flags");
         check(initial.equals(
                   tree.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI)),
@@ -165,9 +169,12 @@ public final class ActivityResultsTest extends Instrumentation {
     }
 
     private static void unavailable(ActivityResults service) throws Exception {
-        for (String op : new String[] {"currentIntent", "finish"}) {
-            JSONObject reply = new JSONObject(
-                service.call(new JSONObject().put("op", op).toString()));
+        for (String op : new String[] {"currentIntent", "finish", "darkSystemBars"}) {
+            JSONObject reply = new JSONObject(service.call(new JSONObject()
+                    .put("op", op)
+                    .put("statusBarStyle", 0)
+                    .put("navigationBarStyle", -1)
+                    .toString()));
             check(!reply.getBoolean("ok")
                     && "IllegalStateException".equals(reply.getString("error")),
                 op + " unavailable: " + reply);
@@ -181,6 +188,44 @@ public final class ActivityResultsTest extends Instrumentation {
             key + " extra: " + entry);
     }
 
+    @SuppressWarnings("deprecation")
+    private void verifyBars(ActivityResults service, Activity home) throws Exception {
+        JSONObject request = new JSONObject()
+                                 .put("op", "darkSystemBars")
+                                 .put("statusBarStyle", 0)
+                                 .put("navigationBarStyle", 0xff11182d);
+        call(service, request);
+        for (Object color :
+            new Object[] {"1", 1.5, 4294967296L, true, JSONObject.NULL}) {
+            JSONObject reply = new JSONObject(
+                service.call(request.put("navigationBarStyle", color).toString()));
+            check(!reply.getBoolean("ok")
+                    && "IllegalArgumentException".equals(reply.getString("error")),
+                "invalid bar color");
+        }
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            Window window = home.getWindow();
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                check(window.getStatusBarColor() == 0
+                        && window.getNavigationBarColor() == 0xff11182d,
+                    "dark bar colors");
+            }
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                int flags = window.getDecorView().getSystemUiVisibility();
+                int layout = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+                check((flags & layout) == layout
+                        && (flags
+                               & (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                   | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR))
+                            == 0,
+                    "edge layout and light icons");
+            }
+        });
+    }
+
     private void verifyCurrent(Activity home) throws Exception {
         AtomicReference<Activity> window = new AtomicReference<>();
         ActivityResults service = new ActivityResults(getTargetContext(), window);
@@ -189,6 +234,7 @@ public final class ActivityResultsTest extends Instrumentation {
         ActivityResults closed = new ActivityResults(getTargetContext(), window);
         closed.close();
         unavailable(closed);
+        verifyBars(service, home);
         JSONObject request = new JSONObject().put("op", "currentIntent");
         JSONObject intent = call(service, request).getJSONObject("intent");
         JSONObject component = intent.getJSONObject("component");
@@ -234,6 +280,7 @@ public final class ActivityResultsTest extends Instrumentation {
                 new ActivityResults(getTargetContext(), new AtomicReference<>(home)));
             verifyCurrent(home);
             report.putString("stream", "PASS activity results");
+            report.putString("bars", "PASS");
             code = Activity.RESULT_OK;
         } catch (Throwable failure) {
             report.putString("stream", android.util.Log.getStackTraceString(failure));

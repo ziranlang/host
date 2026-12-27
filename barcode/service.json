@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_barcode_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/Barcode.java"]
+  }
+}

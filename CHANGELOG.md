@@ -1,8 +1,8 @@
 # Changelog
 ## Unreleased
 - Schedule and cancel Android alarms with immutable pending intents, start and stop private services and deliver notification actions through their original pending intents.
-- Record and play Android PCM streams, play alarm tones, handle audio focus changes and read accelerometer samples.
-- Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications.
+- Record and play Android PCM streams, play alarm tones, handle audio focus changes and read accelerometer samples. Decode QR codes and linear barcodes from luminance frames.
+- Check Android permissions and Bluetooth addresses, connect LE monitors and receive GATT notifications. Discover BLE monitors by service UUID and discard late scan results.
 - Use timed wake locks, vibration and toasts. Send Android broadcasts with URIs and typed extras to a package or a specific receiver in the same app.
 
 - Read Linux and Android process, thread, user, session and group identifiers.

@@ -3,7 +3,13 @@
  * cross as numbers, booleans and byte strings; a failed operation returns
  * [errno, strerror text]. Language adapters own argument rules, defaults,
  * result conventions and messages. Guests are never granted these natives. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #include "zx/runtime.h"
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #include <errno.h>
 #include <limits.h>
 #include <locale.h>
@@ -493,6 +499,88 @@ static ZxValue host_fpeek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_
 
 /* Files, environment and process -----------------------------------------*/
 
+/* Snapshot identifiers at the point of use. Group membership and saved
+ * IDs belong to the host and must never be inferred from each other. */
+static ZxValue host_identity(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                             size_t n) {
+  (void)self;
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+  double kind = argument_number(args, n, 0, "host.identity");
+  ZxValue values[4] = {zx_number(0)};
+  if (kind == 0) {
+    long tid = syscall(SYS_gettid);
+    if (tid < 0) {
+      return failure(r);
+    }
+    values[1] = zx_number(getpid());
+    values[2] = zx_number(getppid());
+    values[3] = zx_number(tid);
+  } else if (kind == 1) {
+    uid_t real, effective, saved;
+    if (getresuid(&real, &effective, &saved)) {
+      return failure(r);
+    }
+    values[1] = zx_number(real);
+    values[2] = zx_number(effective);
+    values[3] = zx_number(saved);
+  } else if (kind == 2) {
+    gid_t real, effective, saved;
+    if (getresgid(&real, &effective, &saved)) {
+      return failure(r);
+    }
+    values[1] = zx_number(real);
+    values[2] = zx_number(effective);
+    values[3] = zx_number(saved);
+  } else if (kind == 3 || kind == 4) {
+    double pid = argument_number(args, n, 1, "host.identity");
+    if (!(pid >= INT32_MIN && pid <= INT32_MAX && floor(pid) == pid)) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    pid_t id = kind == 3 ? getpgid((pid_t)pid) : getsid((pid_t)pid);
+    if (id < 0) {
+      return failure(r);
+    }
+    values[1] = zx_number(id);
+    return zx_array(r, values, 2);
+  } else if (kind == 5) {
+    int count = getgroups(0, NULL);
+    if (count < 0) {
+      return failure(r);
+    }
+    if (!count) {
+      return zx_array(r, values, 1);
+    }
+    gid_t *groups = calloc((size_t)count, sizeof *groups);
+    if (!groups) {
+      return failure(r);
+    }
+    count = getgroups(count, groups);
+    if (count < 0) {
+      int error = errno;
+      free(groups);
+      errno = error;
+      return failure(r);
+    }
+    ZxValue result = zx_array(r, values, 1);
+    for (int i = 0; i < count; i++) {
+      zx_array_push(r, result, zx_number(groups[i]));
+    }
+    free(groups);
+    return result;
+  } else {
+    errno = EINVAL;
+    return failure(r);
+  }
+  return zx_array(r, values, 4);
+#else
+  (void)args;
+  (void)n;
+  errno = ENOSYS;
+  return failure(r);
+#endif
+}
+
 static ZxValue host_remove(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
   (void)self;
   char *name = argument_bytes(r, args, n, 0, NULL, "host.remove");
@@ -671,18 +759,29 @@ static ZxValue host_setlocale(ZxRuntime *r, ZxValue self, const ZxValue *args,
 static const struct {
   const char *name;
   ZxNative function;
-} clib_natives[] = {
-    {"host.stream", host_stream},       {"host.stream_info", host_stream_info},
-    {"host.fopen", host_fopen},         {"host.tmpfile", host_tmpfile},
-    {"host.popen", host_popen},         {"host.fclose", host_fclose},
-    {"host.fflush", host_fflush},       {"host.fwrite", host_fwrite},
-    {"host.fseek", host_fseek},         {"host.setvbuf", host_setvbuf},
-    {"host.fread", host_fread},         {"host.fgets", host_fgets},
-    {"host.fscanf", host_fscanf},       {"host.fpeek", host_fpeek},
-    {"host.remove", host_remove},       {"host.rename", host_rename},
-    {"host.tmpnam", host_tmpnam},       {"host.getenv", host_getenv},
-    {"host.system", host_system},       {"host.exit", host_exit},
-    {"host.setlocale", host_setlocale}, {"host.localtime", host_localtime}};
+} clib_natives[] = {{"host.identity", host_identity},
+                    {"host.stream", host_stream},
+                    {"host.stream_info", host_stream_info},
+                    {"host.fopen", host_fopen},
+                    {"host.tmpfile", host_tmpfile},
+                    {"host.popen", host_popen},
+                    {"host.fclose", host_fclose},
+                    {"host.fflush", host_fflush},
+                    {"host.fwrite", host_fwrite},
+                    {"host.fseek", host_fseek},
+                    {"host.setvbuf", host_setvbuf},
+                    {"host.fread", host_fread},
+                    {"host.fgets", host_fgets},
+                    {"host.fscanf", host_fscanf},
+                    {"host.fpeek", host_fpeek},
+                    {"host.remove", host_remove},
+                    {"host.rename", host_rename},
+                    {"host.tmpnam", host_tmpnam},
+                    {"host.getenv", host_getenv},
+                    {"host.system", host_system},
+                    {"host.exit", host_exit},
+                    {"host.setlocale", host_setlocale},
+                    {"host.localtime", host_localtime}};
 
 #ifdef ZX_DIRECT_CLIB
 /* Use exactly the provider's registry when deciding whether a direct image

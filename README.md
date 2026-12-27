@@ -44,6 +44,16 @@ host's one-shot `ResultActivity` registry without adding app-specific callbacks
 to the drawing host. Browser providers export `prepare()` returning
 `call(request)` and `dispose()`.
 
+## Process identifiers
+
+The C host provider reads Linux and Android identifiers with system APIs.
+`host.identity` returns zero and the requested values on success, or errno
+and its message on failure. Request 0 returns the process, parent and thread
+IDs. Requests 1 and 2 return real, effective and saved user and group IDs.
+Requests 3 and 4 take a PID and read the process group or session. Request 5
+reads the supplementary groups. No operation changes identity or permissions.
+The provider uses system calls directly and bundles no upstream implementation.
+
 ## C providers
 
 A provider can declare one C implementation for all three hosts.

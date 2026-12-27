@@ -321,7 +321,9 @@ public final class Pcm {
                     return reply.put("result", true);
                 case "read":
                     short[] data = new short[samples(number(q, "count"))];
-                    int n = record.read(data, 0, data.length);
+                    int mode =
+                        q.has("mode") ? number(q, "mode") : AudioRecord.READ_BLOCKING;
+                    int n = record.read(data, 0, data.length, mode);
                     return reply.put("result", n).put("value", encode(data, n));
                 default:
                     throw new IllegalArgumentException();
@@ -336,7 +338,9 @@ public final class Pcm {
                 break;
             case "write":
                 short[] data = decode((String) q.get("value"));
-                return reply.put("result", track.write(data, 0, data.length));
+                int mode =
+                    q.has("mode") ? number(q, "mode") : AudioTrack.WRITE_BLOCKING;
+                return reply.put("result", track.write(data, 0, data.length, mode));
             case "setVolume":
                 return reply.put("result", endpoint.volume((Double) q.get("volume")));
             case "setLoopPoints":

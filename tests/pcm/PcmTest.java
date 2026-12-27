@@ -127,6 +127,42 @@ public final class PcmTest extends Instrumentation {
         return call(client, track).getInt("handle");
     }
 
+    // A stopped streaming track fills up without ever playing a sample. Verify
+    // that the caller sees the short write and can still query and release it.
+    private static void checkNonBlocking(Pcm client) throws Exception {
+        int bytes =
+            Math.max(FRAMES * 2, AudioTrack.getMinBufferSize(RATE, OUTPUT, PCM16));
+        int handle = call(client,
+            format("createTrack", OUTPUT)
+                .put("bufferSizeInBytes", bytes)
+                .put("usage", AudioAttributes.USAGE_MEDIA)
+                .put("transferMode", AudioTrack.MODE_STREAM))
+                         .getInt("handle");
+        try {
+            StringBuilder block = new StringBuilder();
+            for (int i = 0; i < FRAMES; i++)
+                block.append("0000");
+            JSONObject write =
+                request("write").put("handle", handle).put("value", block.toString());
+            expect(client, write.put("mode", -1), AudioTrack.ERROR_BAD_VALUE);
+            write.put("mode", AudioTrack.WRITE_NON_BLOCKING);
+            int total = 0;
+            for (int i = 0; i < 64; i++) {
+                int n = call(client, write).getInt("result");
+                check(n >= 0 && n <= FRAMES, "invalid nonblocking count " + n);
+                if (n == 0)
+                    break;
+                total += n;
+            }
+            check(total > 0, "empty streaming buffer");
+            expect(client, write, 0);
+            expect(client, request("playState").put("handle", handle),
+                AudioTrack.PLAYSTATE_STOPPED);
+        } finally {
+            call(client, request("release").put("handle", handle));
+        }
+    }
+
     private static void checkTrack(Pcm client) throws Exception {
         int handle = createTrack(client);
         JSONObject state = request("state").put("handle", handle);
@@ -202,6 +238,7 @@ public final class PcmTest extends Instrumentation {
                         .put("kind", "invalid")
                         .toString());
                 checkTrack(client);
+                checkNonBlocking(client);
                 int pending = createTrack(client);
                 client.close();
                 reject(client, request("state").put("handle", pending).toString());

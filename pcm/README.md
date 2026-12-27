@@ -29,8 +29,8 @@ Include `handle` on every operation below.
 | Endpoint | Operations and additional fields |
 | --- | --- |
 | Both | state, stop, release, setPreferredDevice(device), routedDevice |
-| Record | startRecording, recordingState, read(count) |
-| Track | play, playState, write(value), setVolume(volume), setLoopPoints(start,end,count), reloadStaticData |
+| Record | startRecording, recordingState, read(count, optional mode) |
+| Track | play, playState, write(value, optional mode), setVolume(volume), setLoopPoints(start,end,count), reloadStaticData |
 | Track | addOnRoutingChangedListener(device), rerouted, removeOnRoutingChangedListener |
 
 `device` is an integer ID. `routedDevice` returns the current ID or 0 for null.
@@ -38,8 +38,11 @@ The listener latches `rerouted` and mutes on any missing or unexpected route.
 Positive volume is then rejected until a new listener is registered. Volume
 ranges from 0 to 1. Loop positions are frames. Release invalidates the handle.
 
-Use a worker for synchronous, serialized calls. `read` and `write` block like
-Android's three-argument ShortArray overloads. Pass only the requested slice
+`read` and `write` pass `mode` to Android's ShortArray overloads. Omit it for
+blocking transfers on a worker. Use `READ_NON_BLOCKING` or `WRITE_NON_BLOCKING`
+to return immediately with the available count. A zero count means no progress.
+Resume with the remaining slice when the device is ready. Invalid modes return
+Android's `ERROR_BAD_VALUE` on initialized devices. Pass only the requested slice
 as `value` in little-endian hex. `read` returns `value` containing exactly the
 positive `result` samples, or an empty string on zero or error. Copy into the
 caller's offset. Counts are shorts, up to 65536 per call. Limits are 8 handles,

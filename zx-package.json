@@ -19,6 +19,7 @@
       "android.c",
       "android.h",
       "broadcasts/",
+      "gatt/",
       "c_service.c",
       "c_service.h",
       "c_service_wasm.c",

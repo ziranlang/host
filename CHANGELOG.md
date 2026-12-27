@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Connect Android Bluetooth LE monitors and receive GATT notifications.
 - Send Android broadcasts to a specified package with typed extras.
 
 - Read Linux and Android process, thread, user, session and group identifiers.

@@ -1,0 +1,8 @@
+{
+  "prepare": "zx_gatt_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/Gatt.java"],
+    "permissions": ["android.permission.BLUETOOTH", "android.permission.BLUETOOTH_CONNECT"]
+  }
+}

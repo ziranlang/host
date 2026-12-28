@@ -205,6 +205,10 @@ public final class ActivityResults {
                             .put("intent", currentIntent(activity.getIntent()))
                             .put("fontScale",
                                 activity.getResources().getConfiguration().fontScale)
+                            .put("saved",
+                                JSONObject.wrap(activity instanceof ResultActivity
+                                        ? ((ResultActivity) activity).programState()
+                                        : null))
                             .toString();
         } catch (JSONException invalid) {
             job.reply = error(invalid);
@@ -354,6 +358,15 @@ public final class ActivityResults {
                         shown.clearFlags(clear);
                     }, 2, TimeUnit.SECONDS))
                     throw new IllegalStateException();
+                return "{\"ok\":true}";
+            }
+            if (op.equals("saveState")) {
+                // The UI thread waits for this while Android saves the activity.
+                String state = text(message.get("state"));
+                Activity activity = currentActivity(job);
+                if (!(activity instanceof ResultActivity))
+                    throw new IllegalStateException();
+                ((ResultActivity) activity).keepProgramState(state);
                 return "{\"ok\":true}";
             }
             if (op.equals("newIntents")) {

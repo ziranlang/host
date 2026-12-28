@@ -315,6 +315,12 @@ public final class ActivityResultsTest extends Instrumentation {
         check((float) started.getDouble("fontScale")
                 == home.getResources().getConfiguration().fontScale,
             "font scale: " + started);
+        check(started.isNull("saved"), "a new activity has no state: " + started);
+        call(service, new JSONObject().put("op", "saveState").put("state", "[1]"));
+        check("[1]".equals(call(service, request).getString("saved")), "kept state");
+        check(!new JSONObject(service.call("{\"op\":\"saveState\",\"state\":1}"))
+                  .getBoolean("ok"),
+            "state must be text");
         JSONObject intent = started.getJSONObject("intent");
         JSONObject component = intent.getJSONObject("component");
         check("test.ALARM".equals(intent.getString("action"))

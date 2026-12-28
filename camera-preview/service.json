@@ -1,0 +1,15 @@
+{
+  "prepare": "zx_camera_preview_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/CameraBridge.java", "java/CameraService.java"],
+    "permissions": ["android.permission.CAMERA", "android.permission.NFC"],
+    "maven": [
+      "androidx.camera:camera-camera2:1.4.2",
+      "androidx.camera:camera-lifecycle:1.4.2",
+      "androidx.camera:camera-view:1.4.2",
+      "androidx.camera:camera-mlkit-vision:1.4.2",
+      "com.google.mlkit:face-detection:16.1.7"
+    ]
+  }
+}

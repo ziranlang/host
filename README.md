@@ -327,6 +327,11 @@ signed decimal strings to preserve every bit. Types `string` and `uri` use
 strings and `boolean` uses a JSON boolean. Null and unsupported extras are omitted.
 
 `{"op":"finish"}` returns `{"ok":true}` after calling `Activity.finish()`.
-Both requests return `{"ok":false,"error":"IllegalStateException"}` for a closed
+`{"op":"pickTime","hour":22,"minute":45,"is24":true}` and
+`{"op":"pickDate","year":2026,"month":11,"day":27}` open Android's own dialog and
+return its `id`. Months start at zero. Poll that `id` as for `launch`. The answer's
+`values` holds the chosen numbers in the same order, or null when the user leaves.
+
+These requests return `{"ok":false,"error":"IllegalStateException"}` for a closed
 service or a missing, finishing or destroyed activity. Reading a missing intent
 returns the same error.

@@ -9,9 +9,12 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.accessibility.AccessibilityNodeInfo;
 import com.ziran.app.ResultActivity;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -168,6 +171,70 @@ public final class ActivityResultsTest extends Instrumentation {
             "closed service");
     }
 
+    private AccessibilityNodeInfo okButton() {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root != null) {
+                List<AccessibilityNodeInfo> found =
+                    root.findAccessibilityNodeInfosByViewId("android:id/button1");
+                if (!found.isEmpty())
+                    return found.get(0);
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("no picker dialog");
+    }
+
+    /** Opens the system dialog, accepts or leaves it, and returns the reply. */
+    private JSONObject picked(
+        ActivityResults service, JSONObject request, boolean accept) throws Exception {
+        int id = call(service, request).getInt("id");
+        JSONObject poll = new JSONObject().put("op", "poll").put("id", id);
+        AccessibilityNodeInfo button = okButton();
+        check(call(service, poll).getBoolean("pending"), "open dialog pending");
+        if (accept)
+            check(button.performAction(AccessibilityNodeInfo.ACTION_CLICK), "press OK");
+        else
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            JSONObject reply = call(service, poll);
+            if (!reply.optBoolean("pending")) {
+                waitForIdleSync();
+                return reply;
+            }
+            SystemClock.sleep(20);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("dialog timeout");
+    }
+
+    private void verifyDialogs(ActivityResults service) throws Exception {
+        JSONObject time = new JSONObject()
+                              .put("op", "pickTime")
+                              .put("hour", 22)
+                              .put("minute", 45)
+                              .put("is24", true);
+        JSONObject date = new JSONObject()
+                              .put("op", "pickDate")
+                              .put("year", 2026)
+                              .put("month", 11)
+                              .put("day", 27);
+        check("[22,45]".equals(picked(service, time, true).get("values").toString()),
+            "picked time");
+        check("[2026,11,27]".equals(
+                  picked(service, date, true).get("values").toString()),
+            "picked date");
+        check(picked(service, time, false).isNull("values"), "left time dialog");
+        int id = call(service, date).getInt("id");
+        okButton();
+        call(service, new JSONObject().put("op", "cancel").put("id", id));
+        waitForIdleSync();
+        check(!new JSONObject(service.call(time.put("hour", "22").toString()))
+                  .getBoolean("ok"),
+            "invalid hour");
+    }
+
     private static void unavailable(ActivityResults service) throws Exception {
         for (String op : new String[] {"currentIntent", "finish", "darkSystemBars"}) {
             JSONObject reply = new JSONObject(service.call(new JSONObject()
@@ -276,6 +343,8 @@ public final class ActivityResultsTest extends Instrumentation {
                     .putExtra("label", "007")
                     .putExtra("tone", Uri.parse("content://test/tone"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            verifyDialogs(
+                new ActivityResults(getTargetContext(), new AtomicReference<>(home)));
             verify(
                 new ActivityResults(getTargetContext(), new AtomicReference<>(home)));
             verifyCurrent(home);

@@ -1,6 +1,9 @@
 package com.ziran.modules;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -144,6 +147,7 @@ public final class ActivityResults {
 
     private static final class Pending {
         volatile Activity activity;
+        volatile AlertDialog dialog;
         int request;
         String reply;
         volatile boolean cancelled;
@@ -250,8 +254,56 @@ public final class ActivityResults {
         activity.startActivityForResult(intent, job.request);
     }
 
+    private static int number(JSONObject request, String key) throws JSONException {
+        Object value = request.get(key);
+        if (!(value instanceof Integer))
+            throw new IllegalArgumentException();
+        return (Integer) value;
+    }
+
+    private static String picked(int... values) {
+        JSONArray list = new JSONArray();
+        for (int value : values)
+            list.put(value);
+        return "{\"ok\":true,\"values\":" + list + "}";
+    }
+
+    private synchronized void answer(Pending job, String reply) {
+        if (job.reply == null && !job.cancelled)
+            job.reply = reply;
+        job.activity = null;
+    }
+
+    /** Shows the platform's own dialog. Leaving it without a choice answers null. */
+    private void pick(Pending job, JSONObject request, boolean time)
+        throws JSONException {
+        Activity activity = currentActivity(job);
+        AlertDialog dialog = time
+            ? new TimePickerDialog(activity,
+                  (view, hour, minute)
+                      -> answer(job, picked(hour, minute)),
+                  number(request, "hour"), number(request, "minute"),
+                  request.getBoolean("is24"))
+            : new DatePickerDialog(activity,
+                  (view, year, month, day)
+                      -> answer(job, picked(year, month, day)),
+                  number(request, "year"), number(request, "month"),
+                  number(request, "day"));
+        dialog.setOnDismissListener(
+            ignored -> answer(job, "{\"ok\":true,\"values\":null}"));
+        job.activity = activity;
+        job.dialog = dialog;
+        dialog.show();
+    }
+
     private static void cancel(Pending job) {
         job.cancelled = true;
+        AlertDialog dialog = job.dialog;
+        if (dialog != null) {
+            job.activity = null;
+            new Handler(Looper.getMainLooper()).post(dialog::dismiss);
+            return;
+        }
         if (job.activity == null)
             return;
         new Handler(Looper.getMainLooper()).post(() -> {
@@ -269,6 +321,10 @@ public final class ActivityResults {
         Pending job = pending.get(id);
         if (job == null)
             throw new IllegalArgumentException();
+        Activity owner = job.activity;
+        /* Android drops a dialog with its window and sends no dismissal. */
+        if (job.dialog != null && owner != null && owner.isDestroyed())
+            answer(job, "{\"ok\":true,\"values\":null}");
         if (dispose || job.reply != null)
             pending.remove(id);
         if (dispose) {
@@ -333,12 +389,22 @@ public final class ActivityResults {
             }
             if (op.equals("poll") || op.equals("cancel"))
                 return read(message, op.equals("cancel"));
-            boolean forResult = op.equals("launch");
+            boolean picking = op.equals("pickTime") || op.equals("pickDate");
+            boolean forResult = picking || op.equals("launch");
             if (!forResult && !op.equals("start"))
                 throw new IllegalArgumentException();
-            Intent intent = intent(message.getJSONObject("intent"));
-            if (!MainThread.run(
-                    () -> launch(job, intent, forResult), 2, TimeUnit.SECONDS))
+            Intent intent = picking ? null : intent(message.getJSONObject("intent"));
+            if (!MainThread.run(() -> {
+                    if (!picking) {
+                        launch(job, intent, forResult);
+                        return;
+                    }
+                    try {
+                        pick(job, message, op.equals("pickTime"));
+                    } catch (JSONException invalid) {
+                        throw new IllegalArgumentException(invalid);
+                    }
+                }, 2, TimeUnit.SECONDS))
                 throw new IllegalStateException();
             synchronized (this) {
                 if (closed)

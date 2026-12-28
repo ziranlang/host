@@ -166,11 +166,18 @@ public final class ActivityResults {
         }
     }
 
-    private synchronized Activity currentActivity(Pending job) {
+    private synchronized Activity attachedActivity(Pending job) {
         if (closed || job.cancelled)
             throw new IllegalStateException();
         Activity activity = window.get();
-        if (activity == null || activity.isDestroyed() || activity.isFinishing())
+        if (activity == null || activity.isDestroyed())
+            throw new IllegalStateException();
+        return activity;
+    }
+
+    private Activity currentActivity(Pending job) {
+        Activity activity = attachedActivity(job);
+        if (activity.isFinishing())
             throw new IllegalStateException();
         return activity;
     }
@@ -363,7 +370,9 @@ public final class ActivityResults {
             if (op.equals("saveState")) {
                 // The UI thread waits for this while Android saves the activity.
                 String state = text(message.get("state"));
-                Activity activity = currentActivity(job);
+                // finish() precedes onPause. Its final snapshot still belongs to
+                // this activity even though it cannot launch any more UI.
+                Activity activity = attachedActivity(job);
                 if (!(activity instanceof ResultActivity))
                     throw new IllegalStateException();
                 ((ResultActivity) activity).keepProgramState(state);

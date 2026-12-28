@@ -28,6 +28,9 @@ public final class ActivityResultsTest extends Instrumentation {
     }
 
     public static final class Home extends ResultActivity {
+        private ActivityResults finishingService;
+        private volatile String finalSnapshot;
+
         @Override
         protected void onNewIntent(Intent intent) {
             super.onNewIntent(intent);
@@ -38,6 +41,9 @@ public final class ActivityResultsTest extends Instrumentation {
         public void finish() {
             check(Looper.myLooper() == Looper.getMainLooper(), "finish thread");
             super.finish();
+            if (finishingService != null)
+                finalSnapshot =
+                    finishingService.call("{\"op\":\"saveState\",\"state\":\"[2]\"}");
         }
     }
 
@@ -369,7 +375,12 @@ public final class ActivityResultsTest extends Instrumentation {
                 && empty.get("component") == JSONObject.NULL
                 && empty.getJSONObject("extras").length() == 0,
             "updated intent");
+        Home owner = (Home) home;
+        owner.finishingService = service;
         call(service, new JSONObject().put("op", "finish"));
+        check(new JSONObject(owner.finalSnapshot).getBoolean("ok")
+                && "[2]".equals(owner.programState()),
+            "snapshot while finishing");
         check(home.isFinishing(), "finish current activity");
         unavailable(service);
         service.close();

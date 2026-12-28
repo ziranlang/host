@@ -27,6 +27,7 @@
       "ble-discovery/",
       "gatt/",
       "barcode/",
+      "health-connect/",
       "pcm/",
       "c_service.c",
       "c_service.h",

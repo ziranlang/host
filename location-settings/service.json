@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_location_settings_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/LocationSettings.java"]
+  }
+}

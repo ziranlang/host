@@ -23,6 +23,7 @@
       "android.h",
       "broadcasts/",
       "started-services/",
+      "background-jobs/",
       "ble-discovery/",
       "gatt/",
       "barcode/",

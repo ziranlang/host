@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_background_jobs_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/BackgroundJobs.java"]
+  }
+}

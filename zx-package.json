@@ -30,7 +30,6 @@
       "location-settings/",
       "gatt/",
       "barcode/",
-      "camera-preview/",
       "health-connect/",
       "pcm/",
       "c_service.c",

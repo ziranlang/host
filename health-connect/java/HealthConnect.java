@@ -1,9 +1,12 @@
 package com.ziran.modules;
 
 import android.app.Activity;
+import android.app.Fragment;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions;
 import androidx.health.connect.client.HealthConnectClient;
 import androidx.health.connect.client.PermissionController;
 import androidx.health.connect.client.changes.*;
@@ -44,10 +47,50 @@ public final class HealthConnect {
         this.window = window;
     }
 
+    /**
+     * Android 14+ returns the AndroidX runtime-permissions pseudo intent.
+     * Its extras must go through requestPermissions, never startActivityForResult.
+     */
+    @SuppressWarnings("deprecation")
+    public static final class PermissionRequest extends Fragment {
+        ResultHost.Result callback;
+
+        @Override
+        public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+            if (callback != null) {
+                callback.receive(Activity.RESULT_OK,
+                    new Intent()
+                        .putExtra(RequestMultiplePermissions.EXTRA_PERMISSIONS, names)
+                        .putExtra(
+                            RequestMultiplePermissions.EXTRA_PERMISSION_GRANT_RESULTS,
+                            grants));
+            }
+            detach();
+        }
+
+        void detach() {
+            callback = null;
+            if (isAdded())
+                getFragmentManager()
+                    .beginTransaction()
+                    .remove(this)
+                    .commitAllowingStateLoss();
+        }
+
+        @Override
+        public void onDestroy() {
+            if (callback != null)
+                callback.receive(Activity.RESULT_CANCELED, null);
+            callback = null;
+            super.onDestroy();
+        }
+    }
+
     private final class Pending {
         volatile String result;
         Future<?> task;
         ResultHost host;
+        PermissionRequest fragment;
         int request;
         volatile boolean cancelled;
 
@@ -59,9 +102,12 @@ public final class HealthConnect {
                 main.post(() -> {
                     if (host != null)
                         host.removeResult(request);
+                    if (fragment != null)
+                        fragment.detach();
                 });
         }
 
+        @SuppressWarnings("deprecation")
         void permissions(Set<String> input) {
             if (cancelled)
                 return;
@@ -72,19 +118,36 @@ public final class HealthConnect {
                 var contract =
                     PermissionController.createRequestPermissionResultContract();
                 var intent = contract.createIntent(activity, input);
-                host = (ResultHost) activity;
-                request = host.registerResult((code, data) -> {
+                ResultHost.Result receive = (code, data) -> {
                     try {
                         result =
                             success(new JSONArray(contract.parseResult(code, data)));
                     } catch (Exception e) {
                         result = failure(e);
                     }
-                });
-                activity.startActivityForResult(intent, request);
+                };
+                if (RequestMultiplePermissions.ACTION_REQUEST_PERMISSIONS.equals(
+                        intent.getAction())) {
+                    fragment = new PermissionRequest();
+                    fragment.callback = receive;
+                    activity.getFragmentManager()
+                        .beginTransaction()
+                        .add(fragment, null)
+                        .commitNow();
+                    fragment.requestPermissions(
+                        intent.getStringArrayExtra(
+                            RequestMultiplePermissions.EXTRA_PERMISSIONS),
+                        1);
+                } else {
+                    host = (ResultHost) activity;
+                    request = host.registerResult(receive);
+                    activity.startActivityForResult(intent, request);
+                }
             } catch (Exception e) {
                 if (host != null)
                     host.removeResult(request);
+                if (fragment != null)
+                    fragment.detach();
                 result = failure(e);
             }
         }

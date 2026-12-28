@@ -81,11 +81,16 @@ public structures and constants. Guest images have no access to these calls.
   interval, running CPU or affinity bytes for kinds 0 through 4. Kind 5 yields
   the calling thread. With PID zero, kind 6 returns the calling thread's
   16-byte name and kind 7 takes an array of up to 15 nonzero bytes in place
-  of `size` to set its name. These calls never change scheduling policy.
+  of `size` to set its name. Kind 8 sets the scheduling priority in the third
+  argument. Kind 9 also takes the policy in the fourth argument. Kind 10
+  takes an affinity mask as a byte string with its exact byte length.
 - `host.resources(kind, key, id)` reads the resource limit, priority, usage
   or process times for kinds 0 through 3. Each limit is sent as low and high
   32-bit words to preserve the infinity value exactly. `id` selects the
-  process, group or user for priority queries.
+  process, group or user for priority queries. Kind 4 sets the priority for
+  the same selector and ID using a fourth argument. Kind 5 increments the
+  calling thread's nice value by `key` and returns its new value. Linux
+  checks permissions for scheduling, affinity and priority changes.
 
 ## Local interfaces and pseudoterminals
 

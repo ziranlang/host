@@ -241,6 +241,42 @@ static ZxValue host_scheduler(ZxRuntime *r, ZxValue self, const ZxValue *args,
   if (kind == 4) {
     return process_affinity(r, pid, argument_number(args, n, 2, "host.scheduler"));
   }
+  if (kind == 8 || kind == 9) {
+    double priority = argument_number(args, n, 2, "host.scheduler");
+    if (!(priority >= INT32_MIN && priority <= INT32_MAX &&
+          floor(priority) == priority)) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    struct sched_param param = {.sched_priority = (int)priority};
+    if (kind == 8) {
+      if (sched_setparam(pid, &param)) {
+        return failure(r);
+      }
+    } else {
+      double policy = argument_number(args, n, 3, "host.scheduler");
+      if (!(policy >= INT32_MIN && policy <= INT32_MAX && floor(policy) == policy)) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      if (sched_setscheduler(pid, (int)policy, &param)) {
+        return failure(r);
+      }
+    }
+    return process_numbers(r, NULL, 0);
+  }
+  if (kind == 10) {
+    size_t size;
+    char *mask = argument_bytes(r, args, n, 2, &size, "host.scheduler");
+    long result = syscall(SYS_sched_setaffinity, pid, size, mask);
+    int error = errno;
+    free(mask);
+    if (result < 0) {
+      errno = error;
+      return failure(r);
+    }
+    return process_numbers(r, NULL, 0);
+  }
   /* prctl names the calling thread and never accepts a caller-selected PID. */
   if (kind == 6 || kind == 7) {
     char name[16] = {0};
@@ -312,14 +348,35 @@ static ZxValue host_resources(ZxRuntime *r, ZxValue self, const ZxValue *args,
                    (uint32_t)limit.rlim_max, (uint32_t)(limit.rlim_max >> 32)},
         4);
   }
-  if (kind == 1) {
+  if (kind == 1 || kind == 4) {
     double who = argument_number(args, n, 2, "host.resources");
     if (!(who >= 0 && who <= UINT32_MAX && floor(who) == who)) {
       errno = EINVAL;
       return failure(r);
     }
+    if (kind == 4) {
+      double priority = argument_number(args, n, 3, "host.resources");
+      if (!(priority >= INT32_MIN && priority <= INT32_MAX &&
+            floor(priority) == priority)) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      if (setpriority(key, (id_t)who, (int)priority)) {
+        return failure(r);
+      }
+      return process_numbers(r, NULL, 0);
+    }
     errno = 0;
     int value = getpriority(key, (id_t)who);
+    if (value == -1 && errno) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){value}, 1);
+  }
+  if (kind == 5) {
+    /* A new nice value of -1 is a successful result when errno stays zero. */
+    errno = 0;
+    int value = nice(key);
     if (value == -1 && errno) {
       return failure(r);
     }

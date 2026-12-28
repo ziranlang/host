@@ -154,7 +154,8 @@ public final class Gatt {
             }
             return events.isEmpty() ? reply.put("event", "none") : events.remove();
         }
-        if (op.equals("ready") || op.equals("connect")) {
+        if (op.equals("ready") || op.equals("connect") || op.equals("bondState")
+            || op.equals("createBond")) {
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
             String permission = Build.VERSION.SDK_INT >= 31
@@ -170,6 +171,19 @@ public final class Gatt {
                         "enabled", permitted && adapter != null && adapter.isEnabled());
             }
             String address = ((String) request.get("address")).toUpperCase(Locale.ROOT);
+            if (op.equals("bondState") || op.equals("createBond")) {
+                if (!permitted) {
+                    throw new SecurityException();
+                }
+                if (adapter == null) {
+                    throw new IllegalStateException();
+                }
+                // An invalid address is an IllegalArgumentException here too.
+                BluetoothDevice device = adapter.getRemoteDevice(address);
+                return op.equals("bondState")
+                    ? reply.put("result", device.getBondState())
+                    : reply.put("result", device.createBond());
+            }
             boolean auto = (Boolean) request.get("autoConnect");
             if (!BluetoothAdapter.checkBluetoothAddress(address)
                 || (Integer) request.get("transport") != BluetoothDevice.TRANSPORT_LE) {

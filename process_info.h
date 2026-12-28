@@ -263,6 +263,17 @@ static ZxValue host_scheduler(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     return process_numbers(r, (double[]){cpu}, 1);
   }
+  if (kind == 11) {
+    if (pid != 0) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    unsigned cpu, node;
+    if (syscall(SYS_getcpu, &cpu, &node, NULL) < 0) {
+      return failure(r);
+    }
+    return process_numbers(r, (double[]){cpu, node}, 2);
+  }
   if (kind == 4) {
     return process_affinity(r, pid, argument_number(args, n, 2, "host.scheduler"));
   }

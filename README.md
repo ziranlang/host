@@ -88,6 +88,9 @@ public structures and constants. Guest images have no access to these calls.
   of `size` to set its name. Kind 8 sets the scheduling priority in the third
   argument. Kind 9 also takes the policy in the fourth argument. Kind 10
   takes an affinity mask as a byte string with its exact byte length.
+  With PID zero, kind 11 reads the calling thread’s CPU and NUMA node in
+  one Linux `getcpu` system call. Both numbers describe the same instant.
+  The thread can migrate immediately after the query.
 - `host.resources(kind, key, id)` reads the resource limit, priority, usage
   or process times for kinds 0 through 3. Each limit is sent as low and high
   32-bit words to preserve the infinity value exactly. `id` selects the

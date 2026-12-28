@@ -28,6 +28,12 @@ public final class ActivityResultsTest extends Instrumentation {
 
     public static final class Home extends ResultActivity {
         @Override
+        protected void onNewIntent(Intent intent) {
+            super.onNewIntent(intent);
+            keepNewIntent(intent);
+        }
+
+        @Override
         public void finish() {
             check(Looper.myLooper() == Looper.getMainLooper(), "finish thread");
             super.finish();
@@ -236,7 +242,8 @@ public final class ActivityResultsTest extends Instrumentation {
     }
 
     private static void unavailable(ActivityResults service) throws Exception {
-        for (String op : new String[] {"currentIntent", "finish", "darkSystemBars"}) {
+        for (String op :
+            new String[] {"currentIntent", "newIntents", "finish", "darkSystemBars"}) {
             JSONObject reply = new JSONObject(service.call(new JSONObject()
                     .put("op", op)
                     .put("statusBarStyle", 0)
@@ -323,6 +330,21 @@ public final class ActivityResultsTest extends Instrumentation {
                 && "java.lang.Double".equals(
                     extras.getJSONObject("rate").getString("className")),
             "unread type: " + extras);
+        JSONObject arrivals = new JSONObject().put("op", "newIntents");
+        check(call(service, arrivals).getJSONArray("intents").length() == 0,
+            "no new intents");
+        runOnMainSync(() -> {
+            callActivityOnNewIntent(home, new Intent("first").putExtra("count", 7));
+            callActivityOnNewIntent(home, new Intent("second"));
+        });
+        JSONArray arrived = call(service, arrivals).getJSONArray("intents");
+        extra(arrived.getJSONObject(0).getJSONObject("extras"), "count", "int", "7");
+        check(arrived.length() == 2
+                && "first".equals(arrived.getJSONObject(0).getString("action"))
+                && "second".equals(arrived.getJSONObject(1).getString("action"))
+                && "test.ALARM".equals(home.getIntent().getAction())
+                && call(service, arrivals).getJSONArray("intents").length() == 0,
+            "new intents arrive once, in order");
         runOnMainSync(() -> home.setIntent(new Intent()));
         JSONObject empty = call(service, request).getJSONObject("intent");
         check(empty.get("action") == JSONObject.NULL

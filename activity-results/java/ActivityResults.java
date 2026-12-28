@@ -208,6 +208,21 @@ public final class ActivityResults {
         }
     }
 
+    private void takeNewIntents(Pending job) {
+        Activity activity = currentActivity(job);
+        if (!(activity instanceof ResultActivity))
+            throw new IllegalStateException();
+        JSONArray intents = new JSONArray();
+        try {
+            for (Intent intent : ((ResultActivity) activity).takeNewIntents())
+                intents.put(currentIntent(intent));
+            job.reply =
+                new JSONObject().put("ok", true).put("intents", intents).toString();
+        } catch (JSONException invalid) {
+            job.reply = error(invalid);
+        }
+    }
+
     // Registration and removal both run on the UI thread. Polls never wait on it.
     private void launch(Pending job, Intent intent, boolean forResult) {
         Activity activity = currentActivity(job);
@@ -327,6 +342,11 @@ public final class ActivityResults {
                     }, 2, TimeUnit.SECONDS))
                     throw new IllegalStateException();
                 return "{\"ok\":true}";
+            }
+            if (op.equals("newIntents")) {
+                if (!MainThread.run(() -> takeNewIntents(job), 2, TimeUnit.SECONDS))
+                    throw new IllegalStateException();
+                return job.reply;
             }
             if (op.equals("currentIntent") || op.equals("finish")) {
                 if (!MainThread.run(()

@@ -203,6 +203,8 @@ public final class ActivityResults {
             job.reply = new JSONObject()
                             .put("ok", true)
                             .put("intent", currentIntent(activity.getIntent()))
+                            .put("fontScale",
+                                activity.getResources().getConfiguration().fontScale)
                             .toString();
         } catch (JSONException invalid) {
             job.reply = error(invalid);

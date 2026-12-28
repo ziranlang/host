@@ -311,7 +311,11 @@ public final class ActivityResultsTest extends Instrumentation {
         unavailable(closed);
         verifyBars(service, home);
         JSONObject request = new JSONObject().put("op", "currentIntent");
-        JSONObject intent = call(service, request).getJSONObject("intent");
+        JSONObject started = call(service, request);
+        check((float) started.getDouble("fontScale")
+                == home.getResources().getConfiguration().fontScale,
+            "font scale: " + started);
+        JSONObject intent = started.getJSONObject("intent");
         JSONObject component = intent.getJSONObject("component");
         check("test.ALARM".equals(intent.getString("action"))
                 && Home.class.getName().equals(component.getString("className"))

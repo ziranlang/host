@@ -5,6 +5,7 @@
     "java": ["java/CameraBridge.java", "java/CameraService.java"],
     "permissions": ["android.permission.CAMERA", "android.permission.NFC"],
     "maven": [
+      "com.google.guava:guava:31.1-android",
       "androidx.camera:camera-camera2:1.4.2",
       "androidx.camera:camera-lifecycle:1.4.2",
       "androidx.camera:camera-view:1.4.2",

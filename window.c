@@ -112,6 +112,23 @@ static int show_canvas(SDL_Window *window, const DrawSurface *draw) {
   return ok;
 }
 
+/* The bytes of a request. Programs send them as text units with two bytes each,
+ * because every engine can make those. Programs built earlier send byte strings. */
+static const char *request_bytes(ZxRuntime *r, ZxValue data, size_t *size) {
+  *size = 0;
+  if (data.type != ZX_STRING) {
+    return NULL;
+  }
+  const char *bytes = zx_byte_view(r, data);
+  if (bytes) {
+    *size = data.heap->length;
+    return bytes;
+  }
+  data = zx_text(r, data);
+  *size = data.heap->length * sizeof(uint16_t);
+  return (const char *)data.heap->text;
+}
+
 /* Programs and meshes for 3D passes. Every call answers void without a GPU. */
 static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
                            ZxValue data) {
@@ -123,8 +140,8 @@ static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
   }
   h->draw.gpu = gpu_command;
   h->draw.gpu_state = &h->gpu;
-  const char *bytes = data.type == ZX_STRING ? zx_byte_view(r, data) : NULL;
-  size_t size = bytes ? data.heap->length : 0;
+  size_t size;
+  const char *bytes = request_bytes(r, data, &size);
   if (!strcmp(op, "gpuProgram")) {
     if (!bytes) {
       gpu_program_drop(&h->gpu, x);
@@ -148,7 +165,7 @@ static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
   return zx_void();
 }
 
-/* Commands of the native drawing path. Their data are byte strings. */
+/* Commands of the native drawing path. */
 static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                             ZxValue data) {
   DrawSurface *draw = &h->draw;
@@ -157,8 +174,8 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
                                          (size_t)draw->width * draw->height * 4)
                         : zx_void();
   }
-  const char *bytes = data.type == ZX_STRING ? zx_byte_view(r, data) : NULL;
-  size_t size = bytes ? data.heap->length : 0;
+  size_t size;
+  const char *bytes = request_bytes(r, data, &size);
   if (!strcmp(op, "drawTexture")) {
     if (h->gpu.context) {
       gpu_texture_drop(&h->gpu, x);

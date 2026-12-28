@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ziran.segments.test">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" />
+    <application android:debuggable="true">
+        <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version" />
+        <receiver android:name=".SegmentsTest$Receiver" android:exported="false" />
+    </application>
+    <instrumentation android:name="com.ziran.segments.test.SegmentsTest"
+        android:targetPackage="com.ziran.segments.test" />
+</manifest>

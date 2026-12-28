@@ -23,7 +23,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Send broadcasts and schedule alarms with immutable same-app pending intents. */
+/** Send broadcasts and schedule alarms with explicit same-app pending intents. */
 public final class Broadcasts {
     private final Context context;
     private final ZxPower power;
@@ -139,9 +139,13 @@ public final class Broadcasts {
         }
         int code = Integer.parseInt(decimal(message.get("requestCode")));
         int flags = Integer.parseInt(decimal(message.get("flags")));
-        if (flags != PendingIntent.FLAG_IMMUTABLE
-            && flags
-                != (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)) {
+        // The explicit same-app component keeps a mutable broadcast private. Android 12
+        // and later refuse a missing or contradictory mutability flag themselves.
+        int known = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_MUTABLE
+            | PendingIntent.FLAG_UPDATE_CURRENT;
+        if ((flags & ~known) != 0
+            || ((flags & PendingIntent.FLAG_IMMUTABLE) == 0
+                && !"broadcast".equals(message.get("kind")))) {
             throw new IllegalArgumentException();
         }
         PendingIntent token;
@@ -374,6 +378,10 @@ public final class Broadcasts {
                 if (op.equals("startService") || op.equals("startForegroundService")
                     || op.equals("stopService")) {
                     return service(op, message);
+                }
+                if (op.equals("cancelPending")) {
+                    token(message, "operation").cancel();
+                    return "{\"ok\":true}";
                 }
                 return op.equals("pending") ? pending(message) : alarm(op, message);
             }

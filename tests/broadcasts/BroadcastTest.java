@@ -14,6 +14,7 @@ import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.os.Build;
 import android.os.Bundle;
+import com.ziran.app.ZxPendingIntents;
 import com.ziran.modules.Broadcasts;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -169,6 +170,32 @@ public final class BroadcastTest extends Instrumentation {
         }
     }
 
+    // Play services adds its result to a mutable broadcast when it sends the intent.
+    private void verifyMutable(Context context, Broadcasts service) throws Exception {
+        int mutable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+        JSONObject request =
+            pending("SEGMENTS", 5, false)
+                .put("flags",
+                    Integer.toString(mutable | PendingIntent.FLAG_UPDATE_CURRENT));
+        String token = call(service, request).getString("token");
+        ZxPendingIntents.find(token).send(
+            context, 0, new Intent().putExtra("filled", "in"));
+        Intent result = PrivateReceiver.deliveries.poll(5, TimeUnit.SECONDS);
+        check(result != null && "in".equals(result.getStringExtra("filled"))
+                && result.getLongExtra("due", 0) == 5,
+            "mutable delivery " + result);
+        PendingIntent old = ZxPendingIntents.find(token);
+        call(service,
+            new JSONObject().put("op", "cancelPending").put("operation", token));
+        try {
+            old.send();
+            throw new AssertionError("cancelled intent was sent");
+        } catch (PendingIntent.CanceledException expected) {
+            check(!token.equals(call(service, request).getString("token")),
+                "new token after cancel");
+        }
+    }
+
     private void verifyAlarms() throws Exception {
         Context context = getTargetContext();
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
@@ -184,7 +211,9 @@ public final class BroadcastTest extends Instrumentation {
         PendingIntent wake = PendingIntent.getBroadcast(context, 0,
             new Intent(context, PrivateReceiver.class).setAction("CHECK"), FLAGS);
         try {
-            reject(service, pending("FIRE", 0, false).put("flags", "0"));
+            reject(service, pending("OPEN", 0, true).put("flags", "0"));
+            reject(service, pending("FIRE", 0, false).put("flags", "1"));
+            verifyMutable(context, service);
             reject(service, pending("FIRE", 0, false).put("requestCode", "2147483648"));
             JSONObject foreign = pending("FIRE", 0, false);
             foreign.getJSONObject("intent")

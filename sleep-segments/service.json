@@ -1,0 +1,12 @@
+{
+  "prepare": "zx_sleep_segments_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/SleepSegments.java"],
+    "maven": ["com.google.android.gms:play-services-location:19.0.0"],
+    "permissions": [
+      "android.permission.ACTIVITY_RECOGNITION",
+      "com.google.android.gms.permission.ACTIVITY_RECOGNITION"
+    ]
+  }
+}

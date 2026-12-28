@@ -41,9 +41,12 @@ public final class SegmentsTest extends Instrumentation {
         }
     }
 
+    private boolean denied;
+
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        denied = "true".equals(arguments.getString("denied"));
         start();
     }
 
@@ -70,7 +73,7 @@ public final class SegmentsTest extends Instrumentation {
             message + " -> " + reply);
     }
 
-    private static void complete(SleepSegments service, JSONObject message)
+    private static JSONObject settle(SleepSegments service, JSONObject message)
         throws JSONException {
         JSONObject started = call(service, message);
         check(started.getBoolean("ok"), message + " -> " + started);
@@ -82,8 +85,37 @@ public final class SegmentsTest extends Instrumentation {
             SystemClock.sleep(25);
             reply = call(service, poll);
         }
-        check(reply.getBoolean("ok"), message + " -> " + reply);
         reject(service, poll); // The reply released its task.
+        return reply;
+    }
+
+    private static void complete(SleepSegments service, JSONObject message)
+        throws JSONException {
+        JSONObject reply = settle(service, message);
+        check(reply.getBoolean("ok"), message + " -> " + reply);
+    }
+
+    /** Without activity recognition access, Play services itself fails the task. */
+    private String verifyDenied() throws Exception {
+        Broadcasts broadcasts = new Broadcasts(getTargetContext());
+        SleepSegments service = new SleepSegments(getTargetContext());
+        String token =
+            new JSONObject(broadcasts.call(pending().toString())).getString("token");
+        try {
+            JSONObject reply = settle(service,
+                op("requestSleepSegmentUpdates")
+                    .put("intent", token)
+                    .put("request", 1));
+            check(!reply.getBoolean("ok") && reply.getBoolean("done")
+                    && "ExecutionException".equals(reply.getString("error"))
+                    && !reply.getString("cause").isEmpty(),
+                "denied subscription " + reply);
+            return reply.toString();
+        } finally {
+            service.close();
+            broadcasts.call(op("cancelPending").put("operation", token).toString());
+            broadcasts.close();
+        }
     }
 
     private JSONObject pending() throws JSONException {
@@ -176,8 +208,13 @@ public final class SegmentsTest extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
-            verify();
-            result.putString("stream", "PASS sleep segments");
+            if (denied) {
+                result.putString("failure", verifyDenied());
+                result.putString("stream", "PASS denied sleep segments");
+            } else {
+                verify();
+                result.putString("stream", "PASS sleep segments");
+            }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", android.util.Log.getStackTraceString(failure));

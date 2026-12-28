@@ -124,6 +124,9 @@ static ZxValue process_affinity(ZxRuntime *r, pid_t pid, double size) {
   return answer;
 }
 #elif defined(__EMSCRIPTEN__)
+#include <emscripten/heap.h>
+#include <malloc.h>
+
 /* Single-threaded Emscripten reports one thread through sysconf. Query the
  * logical processors available to this browser context instead. */
 EM_JS(int, zx_web_online_processors, (), {
@@ -150,10 +153,19 @@ static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, siz
     }
     return process_bytes(r, data, sizeof data);
   }
-  if (kind == 1) {
+  if (kind == 1 || kind == 4) {
     struct sysinfo info;
     if (sysinfo(&info)) {
       return failure(r);
+    }
+    if (kind == 4) {
+      long page = sysconf(_SC_PAGESIZE);
+      if (page <= 0) {
+        return failure(r);
+      }
+      uint64_t total = (uint64_t)info.totalram * info.mem_unit;
+      uint64_t free_bytes = ((uint64_t)info.freeram + info.bufferram) * info.mem_unit;
+      return process_numbers(r, (double[]){page, total / page, free_bytes / page}, 3);
     }
     double fields[] = {info.uptime,    info.loads[0], info.loads[1],  info.loads[2],
                        info.totalram,  info.freeram,  info.sharedram, info.bufferram,
@@ -180,17 +192,30 @@ static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, siz
   }
   errno = EINVAL;
 #elif defined(__EMSCRIPTEN__)
-  if (argument_number(args, n, 0, "host.machine") == 2 &&
-      argument_number(args, n, 1, "host.machine") == 3) {
+  double kind = argument_number(args, n, 0, "host.machine");
+  if (kind == 4) {
+    /* Image files share the Wasm allocator. Count reusable allocator space
+     * and the unallocated range from the program break to the memory limit.
+     * This is the volume's budget, independent of the browser's host RAM. */
+    size_t limit = emscripten_get_heap_max();
+    size_t end = (size_t)sbrk(0);
+    size_t reusable = mallinfo().fordblks;
+    size_t page = getpagesize();
+    if (end <= limit && reusable <= end && page) {
+      size_t available = limit - end + reusable;
+      ZxValue values[] = {zx_number(0), zx_number(page), zx_number(limit / page),
+                          zx_number(available / page)};
+      return zx_array(r, values, 4);
+    }
+  }
+  if (kind == 2 && argument_number(args, n, 1, "host.machine") == 3) {
     int count = zx_web_online_processors();
     if (count > 0) {
       ZxValue values[] = {zx_number(0), zx_number(count)};
       return zx_array(r, values, 2);
     }
   }
-  /* The C image uses Linux errno values. Emscripten's ENOSYS is 52. */
-  ZxValue error[] = {zx_number(38), text_value(r, strerror(ENOSYS))};
-  return zx_array(r, error, 2);
+  errno = ENOSYS;
 #else
   (void)args;
   (void)n;

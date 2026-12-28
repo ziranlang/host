@@ -178,7 +178,15 @@ static int whole_long_long(double value) {
 /* [errno, strerror text] for the error current at the call. */
 static ZxValue failure(ZxRuntime *r) {
   int code = errno;
-  ZxValue values[] = {zx_number(code), text_value(r, strerror(code))};
+  int image_code = code;
+#ifdef __EMSCRIPTEN__
+  /* C images use the Linux errno table. Emscripten assigns 52 to ENOSYS,
+   * which would describe an invalid exchange to the image. */
+  if (code == ENOSYS) {
+    image_code = 38;
+  }
+#endif
+  ZxValue values[] = {zx_number(image_code), text_value(r, strerror(code))};
   return zx_array(r, values, 2);
 }
 

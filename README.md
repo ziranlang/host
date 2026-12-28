@@ -71,7 +71,11 @@ public structures and constants. Guest images have no access to these calls.
   logical processors available to the browser from `navigator.hardwareConcurrency`.
   The single-threaded Emscripten libc reports one thread for this query. The
   browser does not expose the machine's configured CPU count, so selector 2
-  remains unavailable.
+  remains unavailable. Kind 4 returns the page size, total pages and free
+  pages for the image's memory-backed filesystem. Linux uses a single
+  `sysinfo` sample. Web uses the Wasm memory limit and the sum of reusable
+  allocator space and bytes above the program break. Other allocations also
+  consume this space. It does not measure the host disk or browser storage.
 - `host.clockTimer(op, value, ...)` creates a kernel timer with `SIGEV_NONE`
   for operation 0 and a clock ID. Operations 1–4 take its opaque handle and
   delete it, read overruns, read the current state or set a deadline and

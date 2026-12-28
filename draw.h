@@ -17,7 +17,7 @@
 #pragma GCC optimize("fp-contract=off")
 #endif
 
-enum { DRAW_CLEAR = 1, DRAW_STATE = 2, DRAW_SHAPE = 3 };
+enum { DRAW_CLEAR = 1, DRAW_STATE = 2, DRAW_SHAPE = 3, DRAW_GPU = 4 };
 
 enum { DRAW_STATE_WORDS = 15, DRAW_VERTEX_WORDS = 5 };
 
@@ -42,12 +42,26 @@ typedef struct {
   DrawRule rgb, alpha;
 } DrawState;
 
-typedef struct {
+typedef struct DrawSurface {
   int width, height;
   DrawColor *pixels;
   DrawTexture *textures;
   DrawState state;
+  /* Commands from DRAW_GPU on go to gpu.h. */
+  int (*gpu)(void *state, struct DrawSurface *, int command, const int32_t *words,
+             int count);
+  void *gpu_state;
+  /* Texture columns of the quad being drawn. */
+  struct DrawColumn *columns;
+  int column_count;
+  /* The rows to fill. Threads share a canvas by taking a band of rows each. */
+  int first_row, last_row;
 } DrawSurface;
+
+typedef struct DrawColumn {
+  int left, right;
+  float mix;
+} DrawColumn;
 
 typedef struct {
   float x, y, u, v;
@@ -74,6 +88,7 @@ static void draw_free(DrawSurface *s) {
     draw_drop(s, s->textures->id);
   }
   free(s->pixels);
+  free(s->columns);
   *s = (DrawSurface){0};
 }
 
@@ -306,6 +321,19 @@ static int draw_high(float a, float b, float c, int size) {
   return high < size ? high > 0 ? (int)high : 0 : size;
 }
 
+/* The first pixel of a row that can lie inside a triangle. It may be too far
+ * left, never too far right. */
+static float draw_start(const DrawVertex *a, const DrawVertex *b, float py, float x) {
+  float dy = b->y - a->y;
+  if (dy < -0.001f) {
+    float cross = a->x + (b->x - a->x) * (py - a->y) / dy;
+    if (cross - 3 > x && cross < 1e5f) {
+      return cross - 3;
+    }
+  }
+  return x;
+}
+
 static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex c,
                           const DrawPlane *plane) {
   const DrawState *state = &s->state;
@@ -318,17 +346,26 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   b = swap;
   area = -area;
   int x0 = draw_low(a.x, b.x, c.x), x1 = draw_high(a.x, b.x, c.x, s->width);
-  int y0 = draw_low(a.y, b.y, c.y), y1 = draw_high(a.y, b.y, c.y, s->height);
+  int y0 = draw_low(a.y, b.y, c.y), y1 = draw_high(a.y, b.y, c.y, s->last_row);
+  y0 = y0 < s->first_row ? s->first_row : y0;
   int solid = !memcmp(&a.tint, &b.tint, 4) && !memcmp(&a.tint, &c.tint, 4);
   int white =
       solid && a.tint.r == 255 && a.tint.g == 255 && a.tint.b == 255 && a.tint.a == 255;
   int eu = draw_edge(&b, &c), ev = draw_edge(&c, &a), ew = draw_edge(&a, &b);
+  int near = fabsf(a.x) < 1e5f && fabsf(a.y) < 1e5f && fabsf(b.x) < 1e5f &&
+             fabsf(b.y) < 1e5f && fabsf(c.x) < 1e5f && fabsf(c.y) < 1e5f;
   int weights = !solid || (state->texture && !plane);
   for (int y = y0; y < y1; y++) {
     DrawColor *row = s->pixels + (size_t)y * s->width;
     float q = plane ? (float)((double)plane->dt * (s->height - 1 - y) + plane->t) : 0;
     int entered = 0;
-    for (int x = x0; x < x1; x++) {
+    int from = x0;
+    if (near) {
+      float start = draw_start(&a, &b, y + 0.5f, x0);
+      start = draw_start(&b, &c, y + 0.5f, start);
+      from = (int)draw_start(&c, &a, y + 0.5f, start);
+    }
+    for (int x = from; x < x1; x++) {
       float px = x + 0.5f, py = y + 0.5f;
       float u = draw_cross(&b, &c, px, py), v = draw_cross(&c, &a, px, py),
             w = draw_cross(&a, &b, px, py);
@@ -367,6 +404,103 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   }
 }
 
+/* How often the two triangles of a quad cover a pixel at their shared edge. */
+static int draw_shared(const DrawVertex *v, int x, int y) {
+  float px = x + 0.5f, py = y + 0.5f;
+  float one = draw_cross(&v[0], &v[2], px, py), two = draw_cross(&v[2], &v[0], px, py);
+  return (one > 0 || (one == 0 && draw_edge(&v[0], &v[2]))) +
+         (two > 0 || (two == 0 && draw_edge(&v[2], &v[0])));
+}
+
+/* An upright textured quad of one tint. Every row uses the same texture columns,
+ * so they are found once. The result equals two calls of draw_triangle. */
+static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane) {
+  const DrawState *state = &s->state;
+  const DrawTexture *t = state->texture;
+  float left = fminf(v[0].x, v[2].x), right = fmaxf(v[0].x, v[2].x);
+  float top = fminf(v[0].y, v[2].y), bottom = fmaxf(v[0].y, v[2].y);
+  if (!plane || memcmp(&v[0].tint, &v[1].tint, 4) ||
+      memcmp(&v[0].tint, &v[2].tint, 4) || memcmp(&v[0].tint, &v[3].tint, 4) ||
+      !(left > -1e5f && top > -1e5f && right < 1e5f && bottom < 1e5f) ||
+      !((right - left) * (bottom - top) > 0.001f)) {
+    return 0;
+  }
+  if (draw_cross(&v[0], &v[1], v[2].x, v[2].y) > 0) {
+    return 1;
+  }
+  int x0 = draw_low(left, left, left), x1 = draw_high(right, right, right, s->width);
+  int y0 = draw_low(top, top, top), y1 = draw_high(bottom, bottom, bottom, s->height);
+  x0 += x0 < x1 && x0 + 0.5f < left;
+  x1 -= x0 < x1 && x1 - 0.5f >= right;
+  y0 += y0 < y1 && y0 + 0.5f < top;
+  y1 -= y0 < y1 && y1 - 0.5f >= bottom;
+  y0 = y0 < s->first_row ? s->first_row : y0;
+  y1 = y1 > s->last_row ? s->last_row : y1;
+  if (state->clipping) {
+    const float *c = state->clip;
+    while (x0 < x1 && !(x0 >= c[0])) {
+      x0++;
+    }
+    while (x0 < x1 && !(x1 - 1 < c[0] + c[2])) {
+      x1--;
+    }
+  }
+  if (x0 >= x1 || y0 >= y1) {
+    return 1;
+  }
+  if (s->column_count < s->width) {
+    DrawColumn *columns = realloc(s->columns, s->width * sizeof *columns);
+    if (!columns) {
+      return 0;
+    }
+    s->columns = columns;
+    s->column_count = s->width;
+  }
+  DrawColumn *columns = s->columns;
+  for (int x = x0; x < x1; x++) {
+    float u = (float)((double)plane->ds * x + plane->s) * t->width;
+    u -= state->filter ? 0.5f : 0;
+    int i = draw_floor(u);
+    columns[x] = (DrawColumn){draw_wrap(i, t->width, state->wrap),
+                              draw_wrap(i + 1, t->width, state->wrap), u - i};
+  }
+  DrawColor tint = v[0].tint;
+  int white = tint.r == 255 && tint.g == 255 && tint.b == 255 && tint.a == 255;
+  float slope = (v[2].x - v[0].x) / (v[2].y - v[0].y);
+  for (int y = y0; y < y1; y++) {
+    if (!draw_inside(state, x0, y)) {
+      continue;
+    }
+    DrawColor *row = s->pixels + (size_t)y * s->width;
+    float h = (float)((double)plane->dt * (s->height - 1 - y) + plane->t) * t->height;
+    h -= state->filter ? 0.5f : 0;
+    int j = draw_floor(h);
+    int upper = draw_wrap(j, t->height, state->wrap);
+    int lower = draw_wrap(j + 1, t->height, state->wrap);
+    if (state->flipped) {
+      upper = t->height - 1 - upper;
+      lower = t->height - 1 - lower;
+    }
+    const DrawColor *above = t->pixels + (size_t)upper * t->width;
+    const DrawColor *below = t->pixels + (size_t)lower * t->width;
+    float shared = v[0].x + slope * (y + 0.5f - v[0].y);
+    for (int x = x0; x < x1; x++) {
+      const DrawColumn *at = &columns[x];
+      DrawColor c = above[at->left];
+      if (state->filter) {
+        c = draw_mix(draw_mix(c, above[at->right], at->mix),
+                     draw_mix(below[at->left], below[at->right], at->mix), h - j);
+      }
+      c = white ? c : draw_tint(c, tint);
+      int times = fabsf(x + 0.5f - shared) > 2 ? 1 : draw_shared(v, x, y);
+      while (times--) {
+        draw_pixel(state, row + x, c);
+      }
+    }
+  }
+  return 1;
+}
+
 static uint8_t draw_lerp(int a, int b, float t) {
   return (uint8_t)(float)(a + (b - a) * t);
 }
@@ -386,7 +520,7 @@ static void draw_line(DrawSurface *s, const DrawVertex *a, const DrawVertex *b) 
     float t = (i + 0.5f - first) / (last - first);
     int x = horizontal ? i : draw_floor(a->x + dx * t - 0.00001f);
     int y = horizontal ? draw_floor(a->y + dy * t + 0.00001f) : i;
-    if (x < 0 || y < 0 || x >= s->width || y >= s->height ||
+    if (x < 0 || y < s->first_row || x >= s->width || y >= s->last_row ||
         !draw_inside(&s->state, x, y)) {
       continue;
     }
@@ -415,6 +549,8 @@ static int draw_canvas(DrawSurface *s, int width, int height, const char *bytes,
     s->width = width;
     s->height = height;
   }
+  s->first_row = 0;
+  s->last_row = height;
   if (bytes) {
     memcpy(s->pixels, bytes, size);
   }
@@ -439,6 +575,35 @@ static int draw_state(DrawSurface *s, const char *at) {
   return !w[0] || n.texture;
 }
 
+/* A list can be split into bands when it has one canvas size and no GPU pass.
+ * Give the canvas that size and return 1. */
+static int draw_splits(DrawSurface *s, const char *bytes, size_t size) {
+  int width = s->width, height = s->height, first = 1;
+  for (size_t at = 0; size - at >= 4;) {
+    uint32_t head;
+    memcpy(&head, bytes + at, 4);
+    int op = head & 255;
+    size_t words = op == DRAW_CLEAR   ? 3
+                   : op == DRAW_STATE ? DRAW_STATE_WORDS
+                                      : (size_t)(head >> 8) * DRAW_VERTEX_WORDS;
+    if (op < DRAW_CLEAR || op >= DRAW_GPU || (size - at) / 4 < words + 1) {
+      return 0;
+    }
+    if (op == DRAW_CLEAR) {
+      int32_t w[3];
+      memcpy(w, bytes + at + 4, sizeof w);
+      if (!first && (w[1] != width || w[2] != height)) {
+        return 0;
+      }
+      width = w[1];
+      height = w[2];
+    }
+    first = 0;
+    at += 4 + words * 4;
+  }
+  return width > 0 && draw_canvas(s, width, height, NULL, 0);
+}
+
 /* Run a list of commands. A malformed list stops at the first bad command. */
 static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
   size_t at = 0;
@@ -454,10 +619,12 @@ static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
       }
       memcpy(w, bytes + at, sizeof w);
       at += sizeof w;
-      if (!draw_canvas(s, w[1], w[2], NULL, 0)) {
+      if ((w[1] != s->width || w[2] != s->height) &&
+          !draw_canvas(s, w[1], w[2], NULL, 0)) {
         return 0;
       }
-      for (size_t i = 0, n = (size_t)s->width * s->height; i < n; i++) {
+      size_t end = (size_t)s->width * s->last_row;
+      for (size_t i = (size_t)s->width * s->first_row; i < end; i++) {
         memcpy(s->pixels + i, w, 4);
       }
     } else if ((head & 255) == DRAW_STATE) {
@@ -480,9 +647,26 @@ static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
       DrawPlane uv;
       const DrawPlane *plane =
           count == 4 && s->state.texture && draw_plane(s, v, &uv) ? &uv : NULL;
+      if (count == 4 && draw_quad(s, v, plane)) {
+        continue;
+      }
       draw_triangle(s, v[0], v[1], v[2], plane);
       if (count == 4) {
         draw_triangle(s, v[0], v[2], v[3], plane);
+      }
+    } else if ((head & 255) >= DRAW_GPU && s->gpu) {
+      /* Commands start at multiples of four bytes, but the string may not. */
+      size_t length = (size_t)count * 4;
+      int32_t *words = size - at < length ? NULL : malloc(length + 4);
+      if (!words) {
+        return 0;
+      }
+      memcpy(words, bytes + at, length);
+      at += length;
+      int ok = s->gpu(s->gpu_state, s, head & 255, words, count);
+      free(words);
+      if (!ok) {
+        return 0;
       }
     } else {
       return 0;

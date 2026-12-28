@@ -1,6 +1,8 @@
 /* Optional software framebuffer presentation and input for ZX applications.
  * The provider owns the native window. The caller owns the RGBA pixels. */
+#include "bands.h"
 #include "draw.h"
+#include "gpu.h"
 #include "services.h"
 #include "zx/numeric_views.h"
 #include <SDL.h>
@@ -23,9 +25,14 @@ typedef struct {
   int video, prior_cursor, cursor_index;
   int normal_x, normal_y, left, top;
   DrawSurface draw;
+  DrawBands bands;
+  Gpu gpu;
 } WindowHost;
 
 static void close_display(WindowHost *h) {
+  gpu_free(&h->gpu);
+  draw_bands_free(&h->bands);
+  draw_free(&h->draw);
   if (h->window) {
     SDL_SetRelativeMouseMode(SDL_FALSE);
     SDL_ShowCursor(h->prior_cursor);
@@ -42,7 +49,6 @@ static void close_display(WindowHost *h) {
   if (h->video) {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
   }
-  draw_free(&h->draw);
   *h = (WindowHost){0};
 }
 
@@ -106,6 +112,42 @@ static int show_canvas(SDL_Window *window, const DrawSurface *draw) {
   return ok;
 }
 
+/* Programs and meshes for 3D passes. Every call answers void without a GPU. */
+static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
+                           ZxValue data) {
+  SDL_SysWMinfo wm;
+  SDL_VERSION(&wm.version);
+  if (!SDL_GetWindowWMInfo(h->window, &wm) || wm.subsystem != SDL_SYSWM_X11 ||
+      !gpu_start(&h->gpu, (EGLNativeDisplayType)wm.info.x11.display)) {
+    return zx_void();
+  }
+  h->draw.gpu = gpu_command;
+  h->draw.gpu_state = &h->gpu;
+  const char *bytes = data.type == ZX_STRING ? zx_byte_view(r, data) : NULL;
+  size_t size = bytes ? data.heap->length : 0;
+  if (!strcmp(op, "gpuProgram")) {
+    if (!bytes) {
+      gpu_program_drop(&h->gpu, x);
+      return zx_boolean(1);
+    }
+    char log[1024] = "invalid program";
+    return gpu_program(&h->gpu, x, bytes, size, log, sizeof log) ? zx_boolean(1)
+                                                                 : zx_utf8(r, log);
+  }
+  if (!strcmp(op, "gpuMesh")) {
+    if (!bytes) {
+      gpu_mesh_drop(&h->gpu, x);
+      return zx_boolean(1);
+    }
+    return zx_boolean(gpu_mesh(&h->gpu, x, bytes, size));
+  }
+  GpuItem *program = gpu_find(h->gpu.programs, x);
+  if (!strcmp(op, "gpuName") && program && bytes) {
+    return zx_boolean(glGetUniformLocation(program->name, bytes) >= 0);
+  }
+  return zx_void();
+}
+
 /* Commands of the native drawing path. Their data are byte strings. */
 static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                             ZxValue data) {
@@ -118,6 +160,9 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
   const char *bytes = data.type == ZX_STRING ? zx_byte_view(r, data) : NULL;
   size_t size = bytes ? data.heap->length : 0;
   if (!strcmp(op, "drawTexture")) {
+    if (h->gpu.context) {
+      gpu_texture_drop(&h->gpu, x);
+    }
     return zx_boolean((bytes || !y) && draw_texture(draw, x, y, bytes, size));
   }
   if (!strcmp(op, "drawCanvas")) {
@@ -125,7 +170,7 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
                       show_canvas(h->window, draw));
   }
   if (!strcmp(op, "drawRun")) {
-    return zx_boolean(bytes && draw_run(draw, bytes, size) &&
+    return zx_boolean(bytes && draw_bands(&h->bands, draw, bytes, size) &&
                       (!x || show_canvas(h->window, draw)));
   }
   return zx_void();
@@ -575,6 +620,9 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     h->video = 1;
     h->prior_cursor = SDL_ShowCursor(SDL_QUERY);
+    /* The canvas is already in memory. A GL copy costs more and can wait for
+     * the compositor while another window has the focus. */
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     char *title = zx_to_utf8(r, data);
     h->window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                  x, y, SDL_WINDOW_SHOWN);
@@ -623,6 +671,8 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   }
   if (!strcmp(op, "close")) {
     close_display(h);
+  } else if (!strcmp(op, "sleep") && x > 0 && x <= 1000) {
+    SDL_Delay(x);
   } else if (!strcmp(op, "x11Window")) {
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
@@ -645,6 +695,8 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
+  } else if (!strncmp(op, "gpu", 3)) {
+    return gpu_request(r, h, op, x, data);
   } else if (!strncmp(op, "draw", 4)) {
     return draw_request(r, h, op, x, y, data);
   } else if (!strcmp(op, "icons")) {

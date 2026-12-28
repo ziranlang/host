@@ -1,0 +1,8 @@
+{
+  "prepare": "zx_health_connect_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/HealthConnect.java"],
+    "maven": ["androidx.health.connect:connect-client:1.1.0"]
+  }
+}

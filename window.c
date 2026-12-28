@@ -1,5 +1,6 @@
 /* Optional software framebuffer presentation and input for ZX applications.
  * The provider owns the native window. The caller owns the RGBA pixels. */
+#include "draw.h"
 #include "services.h"
 #include "zx/numeric_views.h"
 #include <SDL.h>
@@ -21,6 +22,7 @@ typedef struct {
   SDL_Cursor *cursor;
   int video, prior_cursor, cursor_index;
   int normal_x, normal_y, left, top;
+  DrawSurface draw;
 } WindowHost;
 
 static void close_display(WindowHost *h) {
@@ -40,6 +42,7 @@ static void close_display(WindowHost *h) {
   if (h->video) {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
   }
+  draw_free(&h->draw);
   *h = (WindowHost){0};
 }
 
@@ -84,6 +87,48 @@ static int present(SDL_Window *window, int width, int height, ZxValue pixels,
   }
   SDL_FreeSurface(image);
   return ok;
+}
+
+static int show_canvas(SDL_Window *window, const DrawSurface *draw) {
+  if (!draw->pixels) {
+    return 0;
+  }
+  SDL_Surface *image =
+      SDL_CreateRGBSurfaceWithFormatFrom(draw->pixels, draw->width, draw->height, 32,
+                                         draw->width * 4, SDL_PIXELFORMAT_RGBA32);
+  SDL_Surface *dest = SDL_GetWindowSurface(window);
+  if (image) {
+    SDL_SetSurfaceBlendMode(image, SDL_BLENDMODE_NONE);
+  }
+  int ok = image && dest && !SDL_BlitScaled(image, NULL, dest, NULL) &&
+           !SDL_UpdateWindowSurface(window);
+  SDL_FreeSurface(image);
+  return ok;
+}
+
+/* Commands of the native drawing path. Their data are byte strings. */
+static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
+                            ZxValue data) {
+  DrawSurface *draw = &h->draw;
+  if (!strcmp(op, "drawPixels")) {
+    return draw->pixels ? zx_byte_string(r, (const char *)draw->pixels,
+                                         (size_t)draw->width * draw->height * 4)
+                        : zx_void();
+  }
+  const char *bytes = data.type == ZX_STRING ? zx_byte_view(r, data) : NULL;
+  size_t size = bytes ? data.heap->length : 0;
+  if (!strcmp(op, "drawTexture")) {
+    return zx_boolean((bytes || !y) && draw_texture(draw, x, y, bytes, size));
+  }
+  if (!strcmp(op, "drawCanvas")) {
+    return zx_boolean(bytes && draw_canvas(draw, x, y, bytes, size) &&
+                      show_canvas(h->window, draw));
+  }
+  if (!strcmp(op, "drawRun")) {
+    return zx_boolean(bytes && draw_run(draw, bytes, size) &&
+                      (!x || show_canvas(h->window, draw)));
+  }
+  return zx_void();
 }
 
 /* _NET_WM_ICON is a list of (width, height, ARGB pixels). Xlib represents
@@ -600,6 +645,8 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
+  } else if (!strncmp(op, "draw", 4)) {
+    return draw_request(r, h, op, x, y, data);
   } else if (!strcmp(op, "icons")) {
     return window_icons(r, window, -1, data);
   } else if (!strcmp(op, "iconSize") && x >= 0) {

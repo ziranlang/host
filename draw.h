@@ -1,0 +1,494 @@
+/* Native drawing for the software framebuffer of ziran/raylib. A program sends
+ * each texture once and then a list of primitives per frame. The arithmetic
+ * follows raylib's raster.h and blend.h step by step, so both produce the same
+ * pixels. Words are little endian and 32 bits wide. */
+#ifndef ZIRAN_HOST_DRAW_H
+#define ZIRAN_HOST_DRAW_H
+
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Contracted multiply-add would round differently from the portable path. */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
+
+enum { DRAW_CLEAR = 1, DRAW_STATE = 2, DRAW_SHAPE = 3 };
+
+enum { DRAW_STATE_WORDS = 15, DRAW_VERTEX_WORDS = 5 };
+
+typedef struct {
+  uint8_t r, g, b, a;
+} DrawColor;
+
+typedef struct DrawTexture {
+  int id, width, height;
+  DrawColor *pixels;
+  struct DrawTexture *next;
+} DrawTexture;
+
+typedef struct {
+  int src, dst, equation;
+} DrawRule;
+
+typedef struct {
+  DrawTexture *texture;
+  int blend, filter, wrap, flipped, clipping;
+  float clip[4];
+  DrawRule rgb, alpha;
+} DrawState;
+
+typedef struct {
+  int width, height;
+  DrawColor *pixels;
+  DrawTexture *textures;
+  DrawState state;
+} DrawSurface;
+
+typedef struct {
+  float x, y, u, v;
+  DrawColor tint;
+} DrawVertex;
+
+static void draw_drop(DrawSurface *s, int id) {
+  for (DrawTexture **p = &s->textures; *p; p = &(*p)->next) {
+    DrawTexture *t = *p;
+    if (t->id == id) {
+      if (s->state.texture == t) {
+        s->state.texture = NULL;
+      }
+      *p = t->next;
+      free(t->pixels);
+      free(t);
+      return;
+    }
+  }
+}
+
+static void draw_free(DrawSurface *s) {
+  while (s->textures) {
+    draw_drop(s, s->textures->id);
+  }
+  free(s->pixels);
+  *s = (DrawSurface){0};
+}
+
+static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
+                        size_t size) {
+  draw_drop(s, id);
+  if (!width) {
+    return 1;
+  }
+  size_t row = (size_t)width * 4;
+  if (width < 0 || !size || size % row || size / row > 65536) {
+    return 0;
+  }
+  DrawTexture *t = calloc(1, sizeof *t);
+  DrawColor *pixels = malloc(size);
+  if (!t || !pixels) {
+    free(t);
+    free(pixels);
+    return 0;
+  }
+  memcpy(pixels, bytes, size);
+  *t = (DrawTexture){id, width, (int)(size / row), pixels, s->textures};
+  s->textures = t;
+  return 1;
+}
+
+static int draw_factor(int factor, int s, int d, int sa, int da, int alpha) {
+  switch (factor) {
+  case 0x0300:
+    return s;
+  case 0x0301:
+    return 255 - s;
+  case 0x0306:
+    return d;
+  case 0x0307:
+    return 255 - d;
+  case 0x0302:
+    return sa;
+  case 0x0303:
+    return 255 - sa;
+  case 0x0304:
+    return da;
+  case 0x0305:
+    return 255 - da;
+  case 0x0308:
+    return alpha ? 255 : sa < 255 - da ? sa : 255 - da;
+  case 1:
+  case 0x8002:
+  case 0x8004:
+    return 255;
+  default:
+    return 0;
+  }
+}
+
+static int draw_rule(DrawRule r, int s, int d, int sa, int da, int alpha) {
+  if (r.equation == 0x8007) {
+    return s < d ? s : d;
+  }
+  if (r.equation == 0x8008) {
+    return s > d ? s : d;
+  }
+  int left = (s * draw_factor(r.src, s, d, sa, da, alpha) + 127) / 255;
+  int right = (d * draw_factor(r.dst, s, d, sa, da, alpha) + 127) / 255;
+  return r.equation == 0x800A   ? left - right
+         : r.equation == 0x800B ? right - left
+                                : left + right;
+}
+
+static uint8_t draw_channel(const DrawState *state, int s, int d, int sa, int da,
+                            int alpha) {
+  int value;
+  switch (state->blend) {
+  case 1:
+    value = (s * sa + 127) / 255 + d;
+    break;
+  case 2:
+    value = (s * d + d * (255 - sa) + 127) / 255;
+    break;
+  case 3:
+    value = s + d;
+    break;
+  case 4:
+    value = s - d;
+    break;
+  case 5:
+    value = s + (d * (255 - sa) + 127) / 255;
+    break;
+  case 6:
+  case 7:
+    value = draw_rule(alpha ? state->alpha : state->rgb, s, d, sa, da, alpha);
+    break;
+  default:
+    value = (s * sa + 127) / 255 + (d * (255 - sa) + 127) / 255;
+    break;
+  }
+  return value > 255 ? 255 : value < 0 ? 0 : (uint8_t)value;
+}
+
+static inline void draw_pixel(const DrawState *state, DrawColor *to, DrawColor c) {
+  if (state->blend == 0) {
+    if (c.a == 255) {
+      *to = c;
+      return;
+    }
+    if (!c.a) {
+      /* 0 + (d * 255 + 127) / 255 leaves the destination unchanged. */
+      return;
+    }
+  }
+  DrawColor d = *to;
+  to->r = draw_channel(state, c.r, d.r, c.a, d.a, 0);
+  to->g = draw_channel(state, c.g, d.g, c.a, d.a, 0);
+  to->b = draw_channel(state, c.b, d.b, c.a, d.a, 0);
+  to->a = draw_channel(state, c.a, d.a, c.a, d.a, 1);
+}
+
+static int draw_wrap(int i, int n, int wrap) {
+  if ((unsigned)i < (unsigned)n) {
+    return i;
+  }
+  if (wrap == 3 && i < 0) {
+    i = -i - 1;
+  }
+  if (wrap == 1 || wrap == 3) {
+    return i < 0 ? 0 : i >= n ? n - 1 : i;
+  }
+  int cycle = wrap == 0 ? n : 2 * n;
+  i %= cycle;
+  if (i < 0) {
+    i += cycle;
+  }
+  return i < n ? i : cycle - i - 1;
+}
+
+static inline DrawColor draw_texel(const DrawState *state, int x, int y) {
+  const DrawTexture *t = state->texture;
+  x = draw_wrap(x, t->width, state->wrap);
+  y = draw_wrap(y, t->height, state->wrap);
+  if (state->flipped) {
+    y = t->height - 1 - y;
+  }
+  return t->pixels[(size_t)y * t->width + x];
+}
+
+static DrawColor draw_mix(DrawColor a, DrawColor b, float t) {
+  return (DrawColor){
+      (uint8_t)(a.r + (b.r - a.r) * t + 0.5f), (uint8_t)(a.g + (b.g - a.g) * t + 0.5f),
+      (uint8_t)(a.b + (b.b - a.b) * t + 0.5f), (uint8_t)(a.a + (b.a - a.a) * t + 0.5f)};
+}
+
+/* Keep huge or undefined coordinates inside the int range. */
+static inline int draw_floor(float v) {
+  return v >= -1e9f && v <= 1e9f ? (int)floorf(v) : 0;
+}
+
+static DrawColor draw_sample(const DrawState *state, float s, float t) {
+  float u = s * state->texture->width, v = t * state->texture->height;
+  if (!state->filter) {
+    return draw_texel(state, draw_floor(u), draw_floor(v));
+  }
+  u -= 0.5f;
+  v -= 0.5f;
+  int x = draw_floor(u), y = draw_floor(v);
+  DrawColor top = draw_mix(draw_texel(state, x, y), draw_texel(state, x + 1, y), u - x);
+  DrawColor bottom =
+      draw_mix(draw_texel(state, x, y + 1), draw_texel(state, x + 1, y + 1), u - x);
+  return draw_mix(top, bottom, v - y);
+}
+
+static inline DrawColor draw_tint(DrawColor a, DrawColor b) {
+  return (DrawColor){(uint8_t)(a.r * b.r / 255), (uint8_t)(a.g * b.g / 255),
+                     (uint8_t)(a.b * b.b / 255), (uint8_t)(a.a * b.a / 255)};
+}
+
+static int draw_inside(const DrawState *state, int x, int y) {
+  const float *c = state->clip;
+  return !state->clipping ||
+         (x >= c[0] && x < c[0] + c[2] && y >= c[1] && y < c[1] + c[3]);
+}
+
+typedef struct {
+  float s, t, ds, dt;
+} DrawPlane;
+
+static float draw_coord(float pos, int size, int flip) {
+  float scale = (flip ? -2.0f : 2.0f) / size;
+  float clip = (float)((double)scale * pos + (flip ? 1.0f : -1.0f));
+  return (float)((clip + 1.0) * (0.5 * size));
+}
+
+static int draw_plane(const DrawSurface *s, const DrawVertex *v, DrawPlane *uv) {
+  int i = v[0].y == v[1].y ? 0 : 1;
+  const DrawVertex *a = &v[i], *b = &v[i + 1], *c = &v[i + 2], *d = &v[(i + 3) % 4];
+  if (a->y != b->y || b->x != c->x || c->y != d->y || d->x != a->x || a->v != b->v ||
+      b->u != c->u || c->v != d->v || d->u != a->u) {
+    return 0;
+  }
+  float x = draw_coord(b->x, s->width, 0);
+  float y = draw_coord(b->y, s->height, 1);
+  float width = x - draw_coord(a->x, s->width, 0);
+  float height = draw_coord(c->y, s->height, 1) - y;
+  if (fabsf(width * height) < 0.000001f) {
+    return 0;
+  }
+  float inverse = 1.0f / (width * height);
+  uv->ds = (b->u - a->u) * (height * inverse);
+  uv->dt = (c->v - b->v) * (width * inverse);
+  uv->s = b->u - uv->ds * (x - 0.5f);
+  uv->t = b->v - uv->dt * (y - 0.5f);
+  return 1;
+}
+
+static inline float draw_cross(const DrawVertex *a, const DrawVertex *b, float x,
+                               float y) {
+  return (b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x);
+}
+
+static int draw_edge(const DrawVertex *from, const DrawVertex *to) {
+  return from->y > to->y || (from->y == to->y && from->x < to->x);
+}
+
+static int draw_low(float a, float b, float c) {
+  float low = floorf(fminf(a, fminf(b, c)));
+  return low > 0 ? low < 1e9f ? (int)low : 1000000000 : 0;
+}
+
+static int draw_high(float a, float b, float c, int size) {
+  float high = ceilf(fmaxf(a, fmaxf(b, c)));
+  return high < size ? high > 0 ? (int)high : 0 : size;
+}
+
+static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex c,
+                          const DrawPlane *plane) {
+  const DrawState *state = &s->state;
+  float area = draw_cross(&a, &b, c.x, c.y);
+  if (!(fabsf(area) >= 0.000001f) || area > 0) {
+    return;
+  }
+  DrawVertex swap = c;
+  c = b;
+  b = swap;
+  area = -area;
+  int x0 = draw_low(a.x, b.x, c.x), x1 = draw_high(a.x, b.x, c.x, s->width);
+  int y0 = draw_low(a.y, b.y, c.y), y1 = draw_high(a.y, b.y, c.y, s->height);
+  int solid = !memcmp(&a.tint, &b.tint, 4) && !memcmp(&a.tint, &c.tint, 4);
+  int white =
+      solid && a.tint.r == 255 && a.tint.g == 255 && a.tint.b == 255 && a.tint.a == 255;
+  int eu = draw_edge(&b, &c), ev = draw_edge(&c, &a), ew = draw_edge(&a, &b);
+  int weights = !solid || (state->texture && !plane);
+  for (int y = y0; y < y1; y++) {
+    DrawColor *row = s->pixels + (size_t)y * s->width;
+    float q = plane ? (float)((double)plane->dt * (s->height - 1 - y) + plane->t) : 0;
+    int entered = 0;
+    for (int x = x0; x < x1; x++) {
+      float px = x + 0.5f, py = y + 0.5f;
+      float u = draw_cross(&b, &c, px, py), v = draw_cross(&c, &a, px, py),
+            w = draw_cross(&a, &b, px, py);
+      if (u < 0 || v < 0 || w < 0 || (u == 0 && !eu) || (v == 0 && !ev) ||
+          (w == 0 && !ew)) {
+        if (entered) {
+          break;
+        }
+        continue;
+      }
+      entered = 1;
+      if (!draw_inside(state, x, y)) {
+        continue;
+      }
+      DrawColor col = a.tint;
+      if (weights) {
+        u /= area;
+        v /= area;
+        w /= area;
+      }
+      if (!solid) {
+        col.r = (uint8_t)round(u * a.tint.r + v * b.tint.r + w * c.tint.r);
+        col.g = (uint8_t)round(u * a.tint.g + v * b.tint.g + w * c.tint.g);
+        col.b = (uint8_t)round(u * a.tint.b + v * b.tint.b + w * c.tint.b);
+        col.a = (uint8_t)round(u * a.tint.a + v * b.tint.a + w * c.tint.a);
+      }
+      if (state->texture) {
+        float r = plane ? (float)((double)plane->ds * x + plane->s)
+                        : u * a.u + v * b.u + w * c.u;
+        DrawColor texel =
+            draw_sample(state, r, plane ? q : u * a.v + v * b.v + w * c.v);
+        col = white ? texel : draw_tint(texel, col);
+      }
+      draw_pixel(state, row + x, col);
+    }
+  }
+}
+
+static uint8_t draw_lerp(int a, int b, float t) {
+  return (uint8_t)(float)(a + (b - a) * t);
+}
+
+static void draw_line(DrawSurface *s, const DrawVertex *a, const DrawVertex *b) {
+  float dx = b->x - a->x, dy = b->y - a->y;
+  int horizontal = fabsf(dx) >= fabsf(dy);
+  float first = horizontal ? a->x : a->y, last = horizontal ? b->x : b->y;
+  if (!(first < last || first > last)) {
+    return;
+  }
+  double from = ceil(fmin(first, last) - 0.5f), to = ceil(fmax(first, last) - 0.5f);
+  int size = horizontal ? s->width : s->height;
+  int lo = from > 0 ? from < size ? (int)from : size : 0;
+  int hi = to < size ? to > 0 ? (int)to : 0 : size;
+  for (int i = lo; i < hi; i++) {
+    float t = (i + 0.5f - first) / (last - first);
+    int x = horizontal ? i : draw_floor(a->x + dx * t - 0.00001f);
+    int y = horizontal ? draw_floor(a->y + dy * t + 0.00001f) : i;
+    if (x < 0 || y < 0 || x >= s->width || y >= s->height ||
+        !draw_inside(&s->state, x, y)) {
+      continue;
+    }
+    float k = t < 0 ? 0 : t > 1 ? 1 : t;
+    DrawColor col = {
+        draw_lerp(a->tint.r, b->tint.r, k), draw_lerp(a->tint.g, b->tint.g, k),
+        draw_lerp(a->tint.b, b->tint.b, k), draw_lerp(a->tint.a, b->tint.a, k)};
+    draw_pixel(&s->state, s->pixels + (size_t)y * s->width + x, col);
+  }
+}
+
+/* Take a whole canvas from the program, or make one of a new size. */
+static int draw_canvas(DrawSurface *s, int width, int height, const char *bytes,
+                       size_t size) {
+  if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
+      (bytes && size != (size_t)width * height * 4)) {
+    return 0;
+  }
+  if (width != s->width || height != s->height) {
+    DrawColor *pixels = malloc((size_t)width * height * 4);
+    if (!pixels) {
+      return 0;
+    }
+    free(s->pixels);
+    s->pixels = pixels;
+    s->width = width;
+    s->height = height;
+  }
+  if (bytes) {
+    memcpy(s->pixels, bytes, size);
+  }
+  return 1;
+}
+
+static int draw_state(DrawSurface *s, const char *at) {
+  int32_t w[DRAW_STATE_WORDS];
+  memcpy(w, at, sizeof w);
+  DrawState n = {.blend = w[1],
+                 .filter = w[2],
+                 .wrap = w[3],
+                 .flipped = w[4],
+                 .clipping = w[8],
+                 .rgb = {w[5] & 0xffff, w[5] >> 16 & 0xffff, w[6] & 0xffff},
+                 .alpha = {w[7] & 0xffff, w[7] >> 16 & 0xffff, w[6] >> 16 & 0xffff}};
+  memcpy(n.clip, w + 9, sizeof n.clip);
+  for (DrawTexture *t = w[0] ? s->textures : NULL; t && !n.texture; t = t->next) {
+    n.texture = t->id == w[0] ? t : NULL;
+  }
+  s->state = n;
+  return !w[0] || n.texture;
+}
+
+/* Run a list of commands. A malformed list stops at the first bad command. */
+static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
+  size_t at = 0;
+  while (size - at >= 4) {
+    uint32_t head;
+    memcpy(&head, bytes + at, 4);
+    at += 4;
+    int count = head >> 8;
+    if ((head & 255) == DRAW_CLEAR) {
+      int32_t w[3];
+      if (size - at < sizeof w) {
+        return 0;
+      }
+      memcpy(w, bytes + at, sizeof w);
+      at += sizeof w;
+      if (!draw_canvas(s, w[1], w[2], NULL, 0)) {
+        return 0;
+      }
+      for (size_t i = 0, n = (size_t)s->width * s->height; i < n; i++) {
+        memcpy(s->pixels + i, w, 4);
+      }
+    } else if ((head & 255) == DRAW_STATE) {
+      if (size - at < DRAW_STATE_WORDS * 4 || !draw_state(s, bytes + at)) {
+        return 0;
+      }
+      at += DRAW_STATE_WORDS * 4;
+    } else if ((head & 255) == DRAW_SHAPE && count >= 2 && count <= 4) {
+      DrawVertex v[4];
+      size_t length = (size_t)count * DRAW_VERTEX_WORDS * 4;
+      if (size - at < length || !s->pixels) {
+        return 0;
+      }
+      memcpy(v, bytes + at, length);
+      at += length;
+      if (count == 2) {
+        draw_line(s, &v[0], &v[1]);
+        continue;
+      }
+      DrawPlane uv;
+      const DrawPlane *plane =
+          count == 4 && s->state.texture && draw_plane(s, v, &uv) ? &uv : NULL;
+      draw_triangle(s, v[0], v[1], v[2], plane);
+      if (count == 4) {
+        draw_triangle(s, v[0], v[2], v[3], plane);
+      }
+    } else {
+      return 0;
+    }
+  }
+  return at == size;
+}
+
+#endif

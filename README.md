@@ -59,7 +59,7 @@ The provider uses system calls directly and bundles no upstream implementation.
 These `clib.c` natives use the existing C host boundary on Linux and Android.
 They use kernel and libc queries directly, with no bundled dependency. They
 return an array beginning with zero on success or an errno and its message on
-failure. Other platforms report `ENOSYS`. The language adapter owns the
+failure. Unsupported host queries report `ENOSYS`. The language adapter owns the
 public structures and constants. Guest images have no access to these calls.
 
 - `host.machine(kind, selector)` returns the six 65-byte system name fields
@@ -67,7 +67,11 @@ public structures and constants. Guest images have no access to these calls.
   kind 1. Kind 2 reads the page size, clock ticks, CPU counts, argument size,
   or process and file limits. Kind 3 returns the CPU 0 cache discovery error
   and 15 cache attributes. Linux cache indices expose associativity even
-  when libc does not.
+  when libc does not. On the web, kind 2 with selector 3 reads the number of
+  logical processors available to the browser from `navigator.hardwareConcurrency`.
+  The single-threaded Emscripten libc reports one thread for this query. The
+  browser does not expose the machine's configured CPU count, so selector 2
+  remains unavailable.
 - `host.clockTimer(op, value, ...)` creates a kernel timer with `SIGEV_NONE`
   for operation 0 and a clock ID. Operations 1–4 take its opaque handle and
   delete it, read overruns, read the current state or set a deadline and

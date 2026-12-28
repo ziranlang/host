@@ -123,6 +123,13 @@ static ZxValue process_affinity(ZxRuntime *r, pid_t pid, double size) {
   free(bytes);
   return answer;
 }
+#elif defined(__EMSCRIPTEN__)
+/* Single-threaded Emscripten reports one thread through sysconf. Query the
+ * logical processors available to this browser context instead. */
+EM_JS(int, zx_web_online_processors, (), {
+  const count = globalThis.navigator && globalThis.navigator.hardwareConcurrency;
+  return Number.isInteger(count) && count > 0 && count <= 2147483647 ? count : 0;
+});
 #endif
 
 static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
@@ -172,6 +179,18 @@ static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, siz
     return process_numbers(r, fields, 16);
   }
   errno = EINVAL;
+#elif defined(__EMSCRIPTEN__)
+  if (argument_number(args, n, 0, "host.machine") == 2 &&
+      argument_number(args, n, 1, "host.machine") == 3) {
+    int count = zx_web_online_processors();
+    if (count > 0) {
+      ZxValue values[] = {zx_number(0), zx_number(count)};
+      return zx_array(r, values, 2);
+    }
+  }
+  /* The C image uses Linux errno values. Emscripten's ENOSYS is 52. */
+  ZxValue error[] = {zx_number(38), text_value(r, strerror(ENOSYS))};
+  return zx_array(r, error, 2);
 #else
   (void)args;
   (void)n;

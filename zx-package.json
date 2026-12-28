@@ -24,6 +24,7 @@
       "broadcasts/",
       "started-services/",
       "background-jobs/",
+      "app-widgets/",
       "ble-discovery/",
       "gatt/",
       "barcode/",

@@ -1,0 +1,7 @@
+{
+  "prepare": "zx_app_widgets_prepare",
+  "android": {
+    "sources": ["native.c"],
+    "java": ["java/AppWidgets.java"]
+  }
+}

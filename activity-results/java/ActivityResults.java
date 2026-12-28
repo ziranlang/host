@@ -9,10 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.RingtoneManager;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import com.ziran.app.BroadcastMessage;
 import com.ziran.app.MainThread;
 import com.ziran.app.ResultActivity;
 import com.ziran.app.ResultHost;
@@ -174,35 +174,9 @@ public final class ActivityResults {
         return activity;
     }
 
-    @SuppressWarnings("deprecation")
     private static JSONObject currentIntent(Intent intent) throws JSONException {
         if (intent == null)
             throw new IllegalStateException();
-        JSONObject extras = new JSONObject();
-        Bundle bundle = intent.getExtras();
-        if (bundle != null) {
-            for (String key : bundle.keySet()) {
-                Object value = bundle.get(key);
-                String type;
-                if (value instanceof Long)
-                    type = "long";
-                else if (value instanceof Integer)
-                    type = "int";
-                else if (value instanceof Boolean)
-                    type = "boolean";
-                else if (value instanceof String)
-                    type = "string";
-                else if (value instanceof Uri)
-                    type = "uri";
-                else
-                    continue;
-                extras.put(key,
-                    new JSONObject()
-                        .put("type", type)
-                        .put("value",
-                            value instanceof Boolean ? value : value.toString()));
-            }
-        }
         ComponentName component = intent.getComponent();
         return new JSONObject()
             .put("action", JSONObject.wrap(intent.getAction()))
@@ -214,7 +188,7 @@ public final class ActivityResults {
                                   : new JSONObject()
                                         .put("packageName", component.getPackageName())
                                         .put("className", component.getClassName()))
-            .put("extras", extras);
+            .put("extras", BroadcastMessage.extras(intent));
     }
 
     private void accessCurrent(Pending job, boolean finish) {

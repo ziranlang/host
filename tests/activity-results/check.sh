@@ -13,7 +13,7 @@ trap 'rm -rf "$out"' EXIT
 "$ndk/armv7a-linux-androideabi26-clang" -std=c99 -Wall -Werror -I../../src -I.. -c content-access/native.c -o "$out/content.o"
 "$ndk/llvm-nm" "$out/content.o" | grep " T zx_content_access_prepare$"
 javac -J-XX:ActiveProcessorCount=1 -J-Xmx256m --release 11 -Xlint:all,-options -Werror \
-    -classpath "$platform" -d "$out" ../../android/java/com/ziran/app/{MainThread,ResultHost,ResultActivity,ZxRuntimeThread}.java \
+    -classpath "$platform" -d "$out" ../../android/java/com/ziran/app/{BroadcastMessage,MainThread,ResultHost,ResultActivity,ZxRuntimeThread}.java \
     activity-results/java/ActivityResults.java content-access/java/ContentAccess.java tests/activity-results/{ActivityResultsTest,ContentAccessTest}.java
 if [[ ${1:-} == --compile-only ]]; then exit 0; fi
 "$tools/d8" --thread-count 1 --min-api 26 --lib "$platform" --output "$out" \

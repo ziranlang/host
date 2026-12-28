@@ -54,6 +54,12 @@ public final class BroadcastTest extends Instrumentation {
         check(result.getLongExtra("timestamp", 0) == 9007199254740993L, "long");
         check(result.getIntExtra("count", 0) == Integer.MIN_VALUE, "int");
         check(!result.getBooleanExtra("active", true), "boolean");
+        check(java.util.Arrays.equals(
+                  new int[] {-1, 9}, result.getIntArrayExtra("codes")),
+            "int array");
+        check(java.util.Arrays.asList(2, 7).equals(
+                  result.getIntegerArrayListExtra("days")),
+            "integer list");
     }
 
     private static void verifyComponent(Broadcasts service, JSONObject request,
@@ -260,6 +266,9 @@ public final class BroadcastTest extends Instrumentation {
                      "{\"type\":\"int\",\"value\":\"2147483648\"}",
                      "{\"type\":\"boolean\",\"value\":\"true\"}",
                      "{\"type\":\"string\",\"value\":false}",
+                     "{\"type\":\"intArray\",\"value\":[1.5]}",
+                     "{\"type\":\"intList\",\"value\":\"2\"}",
+                     "{\"type\":\"parcel\",\"value\":\"AAAA\"}",
                      "{\"type\":\"float\",\"value\":\"3\"}"}) {
                 extras.put("invalid", new JSONObject(invalid));
                 check(service.call(request.toString())
@@ -276,6 +285,10 @@ public final class BroadcastTest extends Instrumentation {
                 new JSONObject().put("type", "int").put("value", "-2147483648"));
             extras.put(
                 "active", new JSONObject().put("type", "boolean").put("value", false));
+            extras.put(
+                "codes", new JSONObject("{\"type\":\"intArray\",\"value\":[-1,9]}"));
+            extras.put(
+                "days", new JSONObject("{\"type\":\"intList\",\"value\":[2,7]}"));
             check(
                 service.call(request.toString()).equals("{\"ok\":true}"), "submission");
             Intent result = received.poll(5, TimeUnit.SECONDS);

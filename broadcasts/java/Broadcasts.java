@@ -14,6 +14,7 @@ import com.ziran.app.BroadcastMessage;
 import com.ziran.app.ZxAudioFocus;
 import com.ziran.app.ZxMediaPlayer;
 import com.ziran.app.ZxNotifications;
+import com.ziran.app.ZxPendingIntents;
 import com.ziran.app.ZxPower;
 import com.ziran.app.ZxSensors;
 import java.util.ArrayList;
@@ -60,6 +61,14 @@ public final class Broadcasts {
             case "data":
                 BroadcastMessage.putDataExtra(
                     intent, key, extra.getJSONObject("value"));
+                break;
+            case "intArray":
+            case "intList":
+                if (!(value instanceof JSONArray)) {
+                    throw new IllegalArgumentException();
+                }
+                BroadcastMessage.putInts(intent, key, (JSONArray) value,
+                    extra.get("type").equals("intList"));
                 break;
             case "string":
                 intent.putExtra(key, string(value));
@@ -121,7 +130,7 @@ public final class Broadcasts {
 
     // Android owns the identity and the updatable extras. Reuse the handle when
     // getBroadcast/getActivity returns the same OS token, even after cancel().
-    private final ArrayList<PendingIntent> tokens = new ArrayList<>();
+    private final ZxPendingIntents tokens = new ZxPendingIntents();
 
     private String pending(JSONObject message) throws JSONException {
         Intent target = intent(message.getJSONObject("intent"));
@@ -152,27 +161,14 @@ public final class Broadcasts {
         if (token == null) {
             throw new IllegalStateException();
         }
-        int index = tokens.indexOf(token);
-        if (index < 0) {
-            index = tokens.size();
-            tokens.add(token);
-        }
         return new JSONObject()
             .put("ok", true)
-            .put("token", Integer.toString(index))
+            .put("token", tokens.add(token))
             .toString();
     }
 
     private PendingIntent token(JSONObject message, String field) throws JSONException {
-        return token(decimal(message.get(field)));
-    }
-
-    private PendingIntent token(String handle) {
-        int index = Integer.parseInt(handle);
-        if (index < 0 || index >= tokens.size()) {
-            throw new IllegalArgumentException();
-        }
-        return tokens.get(index);
+        return tokens.get(decimal(message.get(field)));
     }
 
     private String service(String op, JSONObject message) throws JSONException {
@@ -372,7 +368,7 @@ public final class Broadcasts {
                     if (Build.VERSION.SDK_INT < 26) {
                         throw new IllegalStateException();
                     }
-                    ZxNotifications.dispatch(context, message, this::token);
+                    ZxNotifications.dispatch(context, message, tokens::get);
                     return "{\"ok\":true}";
                 }
                 if (op.equals("startService") || op.equals("startForegroundService")

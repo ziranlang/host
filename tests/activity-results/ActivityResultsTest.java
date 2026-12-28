@@ -316,6 +316,13 @@ public final class ActivityResultsTest extends Instrumentation {
         extra(extras, "enabled", "boolean", false);
         extra(extras, "label", "string", "007");
         extra(extras, "tone", "uri", "content://test/tone");
+        check("{\"type\":\"intList\",\"value\":[2,7]}".equals(
+                  extras.getJSONObject("days").toString()),
+            "integer list: " + extras);
+        check("parcel".equals(extras.getJSONObject("rate").getString("type"))
+                && "java.lang.Double".equals(
+                    extras.getJSONObject("rate").getString("className")),
+            "unread type: " + extras);
         runOnMainSync(() -> home.setIntent(new Intent()));
         JSONObject empty = call(service, request).getJSONObject("intent");
         check(empty.get("action") == JSONObject.NULL
@@ -341,6 +348,9 @@ public final class ActivityResultsTest extends Instrumentation {
                     .putExtra("count", -2)
                     .putExtra("enabled", false)
                     .putExtra("label", "007")
+                    .putIntegerArrayListExtra("days",
+                        new java.util.ArrayList<>(java.util.Arrays.asList(2, 7)))
+                    .putExtra("rate", 1.5)
                     .putExtra("tone", Uri.parse("content://test/tone"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             verifyDialogs(

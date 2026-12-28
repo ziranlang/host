@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Declare the software window service, so apps with locked packages can open raylib windows.
 - Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.
 - Set Android system bar colors, read launch and later intents with typed extras, report the font scale at launch, keep the program’s saved state through the final pause when closing an activity, set window flags, finish activities, open document, ringtone, date and time pickers, retain folder access and stream backups and ZIP entries.
 - Schedule Android jobs and alarms, update home screen widgets, request Play services sleep segments, start and stop private services and deliver notification actions through their original pending intents.

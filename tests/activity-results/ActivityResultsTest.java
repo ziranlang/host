@@ -12,6 +12,7 @@ import android.provider.DocumentsContract;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import com.ziran.app.ResultActivity;
 import java.util.List;
@@ -330,6 +331,13 @@ public final class ActivityResultsTest extends Instrumentation {
                 && "java.lang.Double".equals(
                     extras.getJSONObject("rate").getString("className")),
             "unread type: " + extras);
+        int awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        JSONObject flags = new JSONObject().put("op", "windowFlags");
+        call(service, flags.put("add", awake).put("clear", 0));
+        check((home.getWindow().getAttributes().flags & awake) != 0, "window flag set");
+        call(service, flags.put("add", 0).put("clear", awake));
+        check((home.getWindow().getAttributes().flags & awake) == 0,
+            "window flag cleared");
         JSONObject arrivals = new JSONObject().put("op", "newIntents");
         check(call(service, arrivals).getJSONArray("intents").length() == 0,
             "no new intents");

@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.view.Window;
 import com.ziran.app.BroadcastMessage;
 import com.ziran.app.MainThread;
 import com.ziran.app.ResultActivity;
@@ -339,6 +340,16 @@ public final class ActivityResults {
                             throw new IllegalStateException();
                         ((ResultActivity) activity)
                             .setDarkSystemBars((Integer) status, (Integer) navigation);
+                    }, 2, TimeUnit.SECONDS))
+                    throw new IllegalStateException();
+                return "{\"ok\":true}";
+            }
+            if (op.equals("windowFlags")) {
+                int add = number(message, "add"), clear = number(message, "clear");
+                if (!MainThread.run(() -> {
+                        Window shown = currentActivity(job).getWindow();
+                        shown.addFlags(add);
+                        shown.clearFlags(clear);
                     }, 2, TimeUnit.SECONDS))
                     throw new IllegalStateException();
                 return "{\"ok\":true}";

@@ -108,7 +108,8 @@ public final class SegmentsTest extends Instrumentation {
                     .put("request", 1));
             check(!reply.getBoolean("ok") && reply.getBoolean("done")
                     && "ExecutionException".equals(reply.getString("error"))
-                    && !reply.getString("cause").isEmpty(),
+                    && "SecurityException".equals(reply.getString("cause"))
+                    && reply.getString("message").contains("ACTIVITY_RECOGNITION"),
                 "denied subscription " + reply);
             return reply.toString();
         } finally {

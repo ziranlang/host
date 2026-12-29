@@ -42,7 +42,7 @@ static int compare(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
-static void measure(SDL_Window *window, int moving, int upload) {
+static void measure(SDL_Window *window, int moving, int upload, int combined) {
   DrawSurface s = {0}, reference = {0};
   DrawBands bands = {0};
   DrawColor texture[TILE * TILE];
@@ -84,10 +84,17 @@ static void measure(SDL_Window *window, int moving, int upload) {
       texture[0].r++;
       assert(draw_texture(&s, 2, TILE, (const char *)texture, sizeof texture));
     }
-    assert(draw_bands(&bands, &s, (const char *)list, n * 4));
-    Uint64 drawn = SDL_GetPerformanceCounter();
-    assert(show_canvas(window, &s));
-    Uint64 shown = SDL_GetPerformanceCounter();
+    Uint64 drawn, shown;
+    if (combined) {
+      assert(draw_window(&bands, &s, (const char *)list, n * 4, window));
+      shown = SDL_GetPerformanceCounter();
+      drawn = shown - updating;
+    } else {
+      assert(draw_bands(&bands, &s, (const char *)list, n * 4));
+      drawn = SDL_GetPerformanceCounter();
+      assert(show_canvas(window, &s));
+      shown = SDL_GetPerformanceCounter();
+    }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
     }
@@ -110,7 +117,8 @@ static void measure(SDL_Window *window, int moving, int upload) {
   assert(!memcmp(s.pixels, reference.pixels, W * H * sizeof(DrawColor)));
   const char *names[] = {"draw", "wait", "convert", "update", "events", "total"};
   printf("%s, %d frames, %d threads. Times in ms\n",
-         moving   ? "scrolling"
+         combined ? "scrolling (draw includes conversion)"
+         : moving ? "scrolling"
          : upload ? "unused upload"
                   : "unchanged",
          FRAMES, bands.count + 1);
@@ -132,9 +140,10 @@ int main(void) {
   SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
   SDL_Window *window = SDL_CreateWindow("frame", 0, 0, W, H, SDL_WINDOW_SHOWN);
   assert(window);
-  measure(window, 0, 0);
-  measure(window, 0, 1);
-  measure(window, 1, 0);
+  measure(window, 0, 0, 0);
+  measure(window, 0, 1, 0);
+  measure(window, 1, 0, 0);
+  measure(window, 1, 0, 1);
   SDL_DestroyWindow(window);
   SDL_Quit();
 }

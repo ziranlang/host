@@ -178,8 +178,8 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
                       show_canvas(h->window, draw));
   }
   if (!strcmp(op, "drawRun")) {
-    return zx_boolean(bytes && draw_bands(&h->bands, draw, bytes, size) &&
-                      (!x || show_canvas(h->window, draw)));
+    return zx_boolean(bytes &&
+                      draw_window(&h->bands, draw, bytes, size, x ? h->window : NULL));
   }
   return zx_void();
 }

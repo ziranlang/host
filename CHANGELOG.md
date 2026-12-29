@@ -1,7 +1,7 @@
 # Changelog
 ## Unreleased
 - The native software renderer reuses unchanged frames even during offscreen texture uploads, preserves large background textures behind moving sprites, limits cursor redraws to the old and new bounds, balances clustered sprites across drawing threads, picks up delayed work, draws point-filtered sprites at fractional zoom, sloped textures with transparency and black fades faster and uploads only changed texture regions.
-- The Linux window service keeps textures and a canvas and draws `ziran/raylib` primitives in native code. It draws with four threads, runs GLSL programs on the GPU and lets a waiting program sleep.
+- The Linux window service keeps textures and a canvas and draws `ziran/raylib` primitives in native code. It draws and converts pixels for the window on four threads, runs GLSL programs on the GPU and lets a waiting program sleep.
 - Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.
 - Set Android system bar colors, read launch and later intents with typed extras, report the font scale at launch, keep the program’s saved state through the final pause when closing an activity, set window flags, finish activities, open document, ringtone, date and time pickers, retain folder access and stream backups and ZIP entries.
 - Schedule Android jobs and alarms, update home screen widgets, request Play services sleep segments, start and stop private services and deliver notification actions through their original pending intents.

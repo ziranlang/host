@@ -4,12 +4,14 @@
 #define ZIRAN_HOST_BANDS_H
 
 #include "draw.h"
+#include "present.h"
 #include <SDL.h>
 
 enum { DRAW_BANDS = 4 };
 
 typedef struct {
   DrawSurface surface;
+  DrawOutput output;
   const char *bytes;
   size_t size;
   SDL_Thread *thread;
@@ -93,7 +95,7 @@ static void draw_layer(DrawSurface *s, const char *bytes, size_t size) {
 
 /* Each worker saves or restores only its own rows. The saved image becomes
  * reusable once all workers have completed the same successful frame. */
-static int draw_rows(DrawSurface *s, const char *bytes, size_t size) {
+static int draw_rows(DrawSurface *s, const char *bytes, size_t size, DrawOutput out) {
   DrawLayer *layer = s->layer;
   if (layer && layer->active) {
     size_t first = (size_t)s->first_row * s->width;
@@ -109,7 +111,13 @@ static int draw_rows(DrawSurface *s, const char *bytes, size_t size) {
     bytes += layer->size;
     size -= layer->size;
   }
-  return draw_run(s, bytes, size);
+  if (!draw_run(s, bytes, size)) {
+    return 0;
+  }
+  if (out.pixels) {
+    copy_rgb(out, s);
+  }
+  return 1;
 }
 
 static int draw_worker(void *data) {
@@ -119,7 +127,7 @@ static int draw_worker(void *data) {
     if (band->stop) {
       return 0;
     }
-    band->result = draw_rows(&band->surface, band->bytes, band->size);
+    band->result = draw_rows(&band->surface, band->bytes, band->size, band->output);
     SDL_SemPost(band->done);
   }
 }
@@ -267,7 +275,8 @@ static void draw_boundaries(const DrawSurface *s, const DrawLoad *load, int band
   }
 }
 
-static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t size) {
+static int draw_bands_run(DrawBands *b, DrawSurface *s, const char *bytes, size_t size,
+                          SDL_Window *window, int *converted) {
   /* The canvas is still presented by the window on a hit. No hash collisions
    * or borrowed command buffers: compare the complete list, byte for byte. */
   if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
@@ -291,6 +300,11 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
   if (!b->count || size < 4096 || !draw_splits(s, bytes, size, &load)) {
     return draw_run(s, bytes, size);
   }
+  DrawOutput out = {0};
+  if (window) {
+    out = draw_output(SDL_GetWindowSurface(window), s);
+    *converted = out.pixels != NULL;
+  }
   int bands = b->count + 1, rows[DRAW_BANDS + 1];
   draw_layer(s, bytes, size);
   draw_boundaries(s, &load, bands, rows);
@@ -303,12 +317,13 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     band->surface.column_count = column_count;
     band->surface.first_row = rows[i + 1];
     band->surface.last_row = rows[i + 2];
+    band->output = out;
     band->bytes = bytes;
     band->size = size;
     SDL_SemPost(band->start);
   }
   s->last_row = rows[1];
-  int ok = draw_rows(s, bytes, size);
+  int ok = draw_rows(s, bytes, size, out);
   s->last_row = s->height;
   /* A worker can still be asleep when our rows are done. Take its start
    * token if it has not claimed this frame. No other thread can then touch
@@ -318,7 +333,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     DrawBand *band = &b->workers[i];
     if (SDL_SemTryWait(band->start) == 0) {
       local |= 1u << i;
-      band->result = draw_rows(&band->surface, bytes, size);
+      band->result = draw_rows(&band->surface, bytes, size, out);
     }
   }
   for (int i = 0; i < b->count; i++) {
@@ -326,6 +341,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     if (!(local & (1u << i))) {
       SDL_SemWait(band->done);
     }
+    band->output = (DrawOutput){0};
     ok = ok && band->result;
   }
   if (s->layer && s->layer->active) {
@@ -349,6 +365,21 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     s->frame_size = size;
   }
   return ok;
+}
+
+static inline int draw_window(DrawBands *b, DrawSurface *s, const char *bytes,
+                              size_t size, SDL_Window *window) {
+  int converted = 0;
+  if (!draw_bands_run(b, s, bytes, size, window, &converted)) {
+    return 0;
+  }
+  return !window ||
+         (converted ? !SDL_UpdateWindowSurface(window) : show_canvas(window, s));
+}
+
+static inline int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes,
+                             size_t size) {
+  return draw_window(b, s, bytes, size, NULL);
 }
 
 #endif

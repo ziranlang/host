@@ -516,7 +516,68 @@ static void triangle_coverage(int fade, int textured) {
                                                            : "solid");
 }
 
-static void span_benchmark(int alpha, int width) {
+static void strip_coverage(void) {
+  enum { W = 83, H = 187 };
+
+  DrawColor expected[W * H], actual[W * H];
+  DrawSurface s = {.width = W, .height = H, .pixels = actual}, ref = s;
+  ref.pixels = expected;
+  /* The lower triangle excludes the exact tie at (2.5,16.5). Reversing
+   * the edge rounds the other cross product negative and leaves a hole. */
+  DrawVertex gap[4];
+  quad(gap, .25f, 1.15f, 20, 135, 0, 0, 0, 0, white);
+  gap[2].y = 137.5944366455078f;
+  s.last_row = H;
+  assert(draw_shared(gap, 2, 16) == 0);
+  assert(!draw_strip(&s, gap));
+  int fast = 0;
+  for (int i = 0; i < 4000; i++) {
+    DrawVertex v[4];
+    float x = (int)(next_random() % 80) - 20.5f;
+    if (i % 3) {
+      x = nextafterf(x, x + (i % 3 == 1 ? 1 : -1));
+    }
+    float width = 12 + next_random() % 44;
+    quad(v, x, (int)(next_random() % 90) - 48.5f, width, 100 + next_random() % 180, 0,
+         0, 0, 0, white);
+    v[2].y += (int)(next_random() % 60) - 30.25f;
+    v[3].y += (int)(next_random() % 60) - 30.5f;
+    if (i % 5 == 0) {
+      v[2].y = nextafterf(v[2].y, v[2].y + 1);
+    }
+    if (i % 7 == 0) {
+      v[2].x = v[3].x = x + width + .125f;
+    }
+    if (i % 13 == 0) {
+      v[i % 4].tint.a = 154;
+    }
+    if (i % 17 == 0) {
+      v[1].x += 1;
+    }
+    if (i % 19 == 0) {
+      v[2].y = v[0].y - 2;
+    }
+    s.first_row = ref.first_row = i % 41;
+    s.last_row = ref.last_row = H - i % 37;
+    s.state = ref.state =
+        (DrawState){.clipping = i % 4 == 0, .clip = {5.125f, 12.5f, 67.75f, 147.0f}};
+    memset(expected, 83, sizeof expected);
+    memset(actual, 83, sizeof actual);
+    draw_triangle(&ref, v[0], v[1], v[2], NULL);
+    draw_triangle(&ref, v[0], v[2], v[3], NULL);
+    fast += draw_strip(&s, v);
+    memset(actual, 83, sizeof actual);
+    int32_t list[1 + 4 * DRAW_VERTEX_WORDS] = {DRAW_SHAPE | (4 << 8)};
+    memcpy(list + 1, v, sizeof v);
+    assert(draw_run(&s, (const char *)list, sizeof list));
+    assert(s.first_row == ref.first_row && s.last_row == ref.last_row);
+    assert(!memcmp(expected, actual, sizeof expected));
+  }
+  assert(fast > 1000);
+  printf("4000 strip comparisons passed, %d fast\n", fast);
+}
+
+static void span_benchmark(int alpha, int width, int strip) {
   DrawSurface s = {0};
   assert(draw_canvas(&s, 1024, 742, NULL, 0));
   memset(s.pixels, 173, 1024 * 742 * 4);
@@ -534,6 +595,9 @@ static void span_benchmark(int alpha, int width) {
       }
       v[2].y -= 7.25f;
       v[3].y += 3.5f;
+      if (strip && draw_strip(&s, v)) {
+        continue;
+      }
       draw_triangle(&s, v[0], v[1], v[2], NULL);
       draw_triangle(&s, v[0], v[2], v[3], NULL);
     }
@@ -543,7 +607,10 @@ static void span_benchmark(int alpha, int width) {
   }
   qsort(times, 31, sizeof(double), compare);
   printf("%s alpha=%d width=%d median %.3f ms p90 %.3f ms\n",
-         alpha < 0 ? "gradient" : "solid", alpha, width, times[15], times[27]);
+         strip       ? "strip"
+         : alpha < 0 ? "gradient"
+                     : "solid",
+         alpha, width, times[15], times[27]);
   draw_free(&s);
 }
 
@@ -616,18 +683,21 @@ int main(int argc, char **argv) {
     return 0;
   }
   moving_overlay(0);
+  strip_coverage();
   triangle_coverage(0, 0);
   triangle_coverage(1, 0);
   triangle_coverage(0, 1);
   if (argc == 2 && !strcmp(argv[1], "--fade")) {
-    span_benchmark(-1, 20);
-    span_benchmark(-1, 40);
+    span_benchmark(-1, 20, 0);
+    span_benchmark(-1, 40, 0);
     return 0;
   }
   if (argc == 2 && !strcmp(argv[1], "--solid")) {
-    span_benchmark(255, 20);
-    span_benchmark(255, 40);
-    span_benchmark(188, 256);
+    span_benchmark(255, 20, 0);
+    span_benchmark(255, 40, 0);
+    span_benchmark(255, 20, 1);
+    span_benchmark(255, 40, 1);
+    span_benchmark(188, 256, 0);
     return 0;
   }
   spans();

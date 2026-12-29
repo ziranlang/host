@@ -775,6 +775,77 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   }
 }
 
+/* A tall opaque strip has two vertical sides. Fill its middle in whole rows
+ * and leave any sloping caps to the original two triangles. The diagonal
+ * crosses far fewer columns than rows. Check both directed edge tests at
+ * each crossing: floating-point rounding can leave a hole, while duplicate
+ * coverage is harmless for an opaque fill. */
+static int draw_strip(DrawSurface *s, const DrawVertex *v) {
+  const DrawVertex *a = v, *b = v + 1, *c = v + 2, *d = v + 3;
+  if (s->state.texture || s->state.blend || a->tint.a != 255 || a->x != b->x ||
+      c->x != d->x ||
+      !(a->x > -1e5f && c->x < 1e5f && c->x - a->x >= 12 && a->y > -1e5f &&
+        d->y > -1e5f && b->y < 1e5f && c->y < 1e5f && a->y < b->y && d->y < c->y) ||
+      memcmp(&a->tint, &b->tint, 4) || memcmp(&a->tint, &c->tint, 4) ||
+      memcmp(&a->tint, &d->tint, 4)) {
+    return 0;
+  }
+  int top = (int)ceilf(fmaxf(a->y, d->y)), bottom = (int)floorf(fminf(b->y, c->y));
+  int first = s->first_row, last = s->last_row;
+  top = top < first ? first : top;
+  bottom = bottom > last ? last : bottom;
+  int left = (int)ceil((double)a->x - .5), right = (int)ceil((double)c->x - .5);
+  left = left < 0 ? 0 : left;
+  right = right > s->width ? s->width : right;
+  if (left >= right || bottom - top < 2 * (right - left) ||
+      !draw_inside(&s->state, left, top) ||
+      !draw_inside(&s->state, right - 1, bottom - 1)) {
+    return 0;
+  }
+  /* The outer edge tests are monotone in x and y. Check the limiting row
+   * at both ends, including the neighboring centers just outside the strip. */
+  for (int i = 0; i < 2; i++) {
+    float x = i ? right - .5f : left + .5f;
+    if (draw_cross(a, d, x, top + .5f) <= 0 || draw_cross(c, b, x, bottom - .5f) <= 0) {
+      return 0;
+    }
+  }
+  if (draw_cross(c, a, left - .5f, top + .5f) >= 0 ||
+      draw_cross(a, c, right + .5f, bottom - .5f) > 0) {
+    return 0;
+  }
+  /* The estimate only chooses where to test. The lower triangle must
+   * include split and everything below it, the upper one all rows above. */
+  float slope = (c->y - a->y) / (c->x - a->x);
+  for (int x = left; x < right; x++) {
+    float px = x + .5f;
+    int split = (int)floorf(a->y + (px - a->x) * slope + .5f);
+    if ((split < bottom && draw_cross(a, c, px, split + .5f) <= 0) ||
+        (split > top && draw_cross(c, a, px, split - .5f) < 0)) {
+      return 0;
+    }
+  }
+  if (top > first && (a->y < top || d->y < top)) {
+    s->last_row = top;
+    draw_triangle(s, *a, *b, *c, NULL);
+    draw_triangle(s, *a, *c, *d, NULL);
+    s->last_row = last;
+  }
+  if (bottom < last && (b->y > bottom || c->y > bottom)) {
+    s->first_row = bottom;
+    draw_triangle(s, *a, *b, *c, NULL);
+    draw_triangle(s, *a, *c, *d, NULL);
+    s->first_row = first;
+  }
+  for (int y = top; y < bottom; y++) {
+    DrawColor *row = s->pixels + (size_t)y * s->width;
+    for (int x = left; x < right; x++) {
+      row[x] = a->tint;
+    }
+  }
+  return 1;
+}
+
 /* How often the two triangles of a quad cover a pixel at their shared edge. */
 static int draw_shared(const DrawVertex *v, int x, int y) {
   float px = x + 0.5f, py = y + 0.5f;
@@ -1163,6 +1234,9 @@ static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
       DrawPlane uv;
       const DrawPlane *plane =
           count == 4 && s->state.texture && draw_plane(s, v, &uv) ? &uv : NULL;
+      if (count == 4 && !plane && draw_strip(s, v)) {
+        continue;
+      }
       if (count == 4 && draw_quad(s, v, plane)) {
         continue;
       }

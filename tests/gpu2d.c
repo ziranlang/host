@@ -140,6 +140,43 @@ static void check(Gl2d *g, SDL_Window *window) {
        "invalid lists passed");
 }
 
+/* Check each retained frame against an independent full redraw. Exercise both
+ * clipping and geometry around the old and new translucent cursor positions. */
+static void check_overlay(Gl2d *g) {
+  DrawSurface s = {0};
+  int words[2048] = {DRAW_CLEAR, 0xff382921, 64, 48};
+  int base = 4;
+  for (int i = 0; i < 40; i++) {
+    int x = i % 8 * 8, y = i / 8 * 8;
+    base += append_quad(words + base, 0, x, y, x + 8, y + 8,
+                        (DrawColor){i * 4, 55, 82, 181}, 0);
+  }
+  base += append_quad(words + base, 0, 0, 0, 64, 48, (DrawColor){255, 120, 0, 178}, 1);
+  for (int frame = 0; frame < 7; frame++) {
+    int n = base;
+    if (frame != 3) {
+      int x = frame == 1 ? 30 : 5;
+      int y = frame == 5 ? 39 : 3;
+      n += append_quad(words + n, 0, x, y, x + 4, y + 5, (DrawColor){242, 12, 40, 126},
+                       frame == 2);
+    }
+    assert(gl2d_commands(g, &s, (char *)words, n * 4));
+    assert(!!g->damage.right == (frame >= 1 && frame <= 4));
+    if (frame == 1) {
+      assert(g->damage.left == 5 && g->damage.right == 34 && g->damage.top == 3 &&
+             g->damage.bottom == 8);
+    }
+    DrawColor actual[64 * 48], expected[64 * 48];
+    glReadPixels(0, 0, 64, 48, GL_RGBA, GL_UNSIGNED_BYTE, actual);
+    s.frame_size = 0;
+    assert(gl2d_commands(g, &s, (char *)words, n * 4));
+    glReadPixels(0, 0, 64, 48, GL_RGBA, GL_UNSIGNED_BYTE, expected);
+    assert(!memcmp(actual, expected, sizeof actual));
+  }
+  draw_free(&s);
+  puts("GPU overlay: moving, clipping, erasing and large moves match full frames");
+}
+
 int main(int argc, char **argv) {
   Gl2d g = {0};
   if (argc == 2 && !strcmp(argv[1], "--device")) {
@@ -150,6 +187,7 @@ int main(int argc, char **argv) {
     }
     assert(gl2d_init(&g));
     check(&g, NULL);
+    check_overlay(&g);
     gl2d_close(&g);
     EGLContext c = eglGetCurrentContext();
     eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -163,6 +201,7 @@ int main(int argc, char **argv) {
     SDL_Window *window = SDL_CreateWindow("2D", 0, 0, 32, 16, SDL_WINDOW_OPENGL);
     assert(window && gl2d_open(&g, window));
     check(&g, window);
+    check_overlay(&g);
     gl2d_close(&g);
     SDL_DestroyWindow(window);
     SDL_Quit();

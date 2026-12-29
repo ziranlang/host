@@ -24,6 +24,7 @@ typedef struct {
   int count, slots;
   GLenum primitive;
   DrawState state;
+  DrawBounds damage;
 } Gl2d;
 
 /* Keep image rows in upload order. The final GPU blit changes orientation.
@@ -236,20 +237,45 @@ static int gl2d_edge(float edge, int limit) {
   return !(edge > 0) ? 0 : edge >= limit ? limit : (int)ceilf(edge);
 }
 
-static void gl2d_flush(Gl2d *g, DrawSurface *s) {
-  if (!g->count) {
+/* Keep the cleared area and every batch inside the same retained region.
+ * A client clip may further restrict a batch but never the clear. */
+static void gl2d_scissor(Gl2d *g, DrawSurface *s, int clipping) {
+  DrawBounds box = g->damage;
+  if (!box.right && !clipping) {
+    glDisable(GL_SCISSOR_TEST);
     return;
   }
-  if (g->state.clipping) {
+  if (!box.right) {
+    box = (DrawBounds){0, 0, s->width, s->height};
+  }
+  if (clipping) {
     float *c = g->state.clip;
     int x = gl2d_edge(c[0], s->width), y = gl2d_edge(c[1], s->height);
     int right = gl2d_edge(c[0] + c[2], s->width),
         bottom = gl2d_edge(c[1] + c[3], s->height);
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(x, y, right > x ? right - x : 0, bottom > y ? bottom - y : 0);
-  } else {
-    glDisable(GL_SCISSOR_TEST);
+    if (x > box.left) {
+      box.left = x;
+    }
+    if (y > box.top) {
+      box.top = y;
+    }
+    if (right < box.right) {
+      box.right = right;
+    }
+    if (bottom < box.bottom) {
+      box.bottom = bottom;
+    }
   }
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(box.left, box.top, box.right > box.left ? box.right - box.left : 0,
+            box.bottom > box.top ? box.bottom - box.top : 0);
+}
+
+static void gl2d_flush(Gl2d *g, DrawSurface *s) {
+  if (!g->count) {
+    return;
+  }
+  gl2d_scissor(g, s, g->state.clipping);
   gl2d_blend(&g->state);
   for (int i = 0; i < g->slots; i++) {
     glActiveTexture(GL_TEXTURE0 + i);
@@ -274,6 +300,18 @@ static int gl2d_same_batch(const DrawState *a, const DrawState *b) {
 }
 
 static void gl2d_shape(Gl2d *g, DrawSurface *s, const DrawVertex *v, int count) {
+  if (g->damage.right && count != 2) {
+    /* Only discard a primitive if all vertices are outside the same edge.
+     * The background quad may enclose the entire damage rectangle. */
+    unsigned outside = 15;
+    for (int i = 0; i < count && outside; i++) {
+      outside &= (v[i].x <= g->damage.left) | ((v[i].x >= g->damage.right) << 1) |
+                 ((v[i].y <= g->damage.top) << 2) | ((v[i].y >= g->damage.bottom) << 3);
+    }
+    if (outside) {
+      return;
+    }
+  }
   GLenum primitive = count == 2 ? GL_LINES : GL_TRIANGLES;
   DrawState *state = &s->state;
   if (g->count && (g->count + 6 > GL2D_VERTICES || g->primitive != primitive ||
@@ -337,9 +375,11 @@ static void gl2d_composite(Gl2d *g, DrawSurface *s) {
 }
 
 static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size) {
+  g->damage = (DrawBounds){0};
   if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
     return 1;
   }
+  draw_overlay_bounds(s, bytes, size, s->height / 2, &g->damage);
   s->frame_size = 0;
   g->count = g->slots = 0;
   int cache = 0;
@@ -384,7 +424,7 @@ static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size
       if (!gl2d_canvas(g, s, words[1], words[2])) {
         return 0;
       }
-      glDisable(GL_SCISSOR_TEST);
+      gl2d_scissor(g, s, 0);
       const unsigned char *color = (const unsigned char *)(bytes + at);
       glClearColor(color[0] / 255.f, color[1] / 255.f, color[2] / 255.f,
                    color[3] / 255.f);

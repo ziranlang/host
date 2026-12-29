@@ -72,7 +72,7 @@ typedef struct DrawSurface {
   /* Texture columns of the quad being drawn. */
   struct DrawColumn *columns;
   int column_count;
-  /* Exact commands that produced the current software canvas, when reusable. */
+  /* Exact commands that produced the current canvas, when reusable. */
   char *frame;
   size_t frame_size, frame_capacity;
   DrawLayer *layer;
@@ -112,6 +112,90 @@ static size_t draw_payload_words(uint32_t head) {
   return op == DRAW_CLEAR   ? 3
          : op == DRAW_STATE ? DRAW_STATE_WORDS
                             : (size_t)(head >> 8) * DRAW_VERTEX_WORDS;
+}
+
+/* An unchanged prefix can have a different cursor or overlay at the end.
+ * Include both tails so moving or removing a shape restores the old pixels.
+ * Lines have different endpoint rounding. Leave them and clears to full replay. */
+typedef struct {
+  int left, top, right, bottom;
+} DrawBounds;
+
+static int draw_tail_bounds(const char *bytes, size_t size, DrawBounds *box) {
+  while (size >= 4) {
+    uint32_t head;
+    memcpy(&head, bytes, 4);
+    bytes += 4;
+    size -= 4;
+    if (head == DRAW_STATE && size >= DRAW_STATE_WORDS * 4) {
+      bytes += DRAW_STATE_WORDS * 4;
+      size -= DRAW_STATE_WORDS * 4;
+      continue;
+    }
+    unsigned count = head >> 8;
+    if ((head & 255) != DRAW_SHAPE || (count != 3 && count != 4) ||
+        size < count * sizeof(DrawVertex)) {
+      return 0;
+    }
+    for (unsigned i = 0; i < count; i++) {
+      float x, y;
+      memcpy(&x, bytes, 4);
+      memcpy(&y, bytes + 4, 4);
+      if (!(x > -1e5f && x < 1e5f && y > -1e5f && y < 1e5f)) {
+        return 0;
+      }
+      if (x < box->left) {
+        box->left = (int)floorf(x);
+      }
+      if (x > box->right) {
+        box->right = (int)ceilf(x);
+      }
+      if (y < box->top) {
+        box->top = (int)floorf(y);
+      }
+      if (y > box->bottom) {
+        box->bottom = (int)ceilf(y);
+      }
+      bytes += sizeof(DrawVertex);
+      size -= sizeof(DrawVertex);
+    }
+  }
+  return !size;
+}
+
+/* The saved list was validated, starts with a clear and sets its own state.
+ * Compare whole commands so a later state change covers all following shapes.
+ * Only replay a narrow region when both tails have bounded geometry. */
+static int draw_overlay_bounds(const DrawSurface *s, const char *bytes, size_t size,
+                               int max_height, DrawBounds *out) {
+  size_t common = size < s->frame_size ? size : s->frame_size;
+  if (common < 4096 || memcmp(s->frame, bytes, common / 2)) {
+    return 0;
+  }
+  size_t at = 0;
+  while (at < common) {
+    uint32_t head;
+    memcpy(&head, s->frame + at, 4);
+    size_t length = (1 + draw_payload_words(head)) * 4;
+    if (length > common - at || memcmp(s->frame + at, bytes + at, length)) {
+      break;
+    }
+    at += length;
+  }
+  DrawBounds box = {s->width, s->height, 0, 0};
+  if (!draw_tail_bounds(s->frame + at, s->frame_size - at, &box) ||
+      !draw_tail_bounds(bytes + at, size - at, &box)) {
+    return 0;
+  }
+  int left = box.left < 0 ? 0 : box.left;
+  int right = box.right > s->width ? s->width : box.right;
+  int first = box.top < 0 ? 0 : box.top;
+  int last = box.bottom > s->height ? s->height : box.bottom;
+  if (last <= first || right <= left || last - first > max_height) {
+    return 0;
+  }
+  *out = (DrawBounds){left, first, right, last};
+  return 1;
 }
 
 /* Only validated software lists are cached. A texture prepared for a later

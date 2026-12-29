@@ -22,6 +22,9 @@ typedef struct {
 typedef struct {
   DrawBand workers[DRAW_BANDS - 1];
   int count, started;
+  /* Only this window has seen the entire cached command list. */
+  SDL_Window *presented;
+  const DrawSurface *canvas;
 } DrawBands;
 
 /* Look for a stable background of large textured rectangles. Both parts must
@@ -276,7 +279,7 @@ static void draw_boundaries(const DrawSurface *s, const DrawLoad *load, int band
 }
 
 static int draw_bands_run(DrawBands *b, DrawSurface *s, const char *bytes, size_t size,
-                          SDL_Window *window, int *converted) {
+                          SDL_Window *window, int *converted, SDL_Rect *area) {
   /* The canvas is still presented by the window on a hit. No hash collisions
    * or borrowed command buffers: compare the complete list, byte for byte. */
   if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
@@ -286,6 +289,9 @@ static int draw_bands_run(DrawBands *b, DrawSurface *s, const char *bytes, size_
     draw_bands_start(b);
   }
   if (size <= s->frame_capacity && draw_overlay(s, bytes, size)) {
+    /* These bounds unite old and new tails, including erased shapes. */
+    *area = (SDL_Rect){s->first_col, s->first_row, s->last_col - s->first_col,
+                       s->last_row - s->first_row};
     int ok = draw_run(s, bytes, size);
     s->first_col = s->last_col = 0;
     s->first_row = 0;
@@ -369,12 +375,25 @@ static int draw_bands_run(DrawBands *b, DrawSurface *s, const char *bytes, size_
 
 static inline int draw_window(DrawBands *b, DrawSurface *s, const char *bytes,
                               size_t size, SDL_Window *window) {
-  int converted = 0;
-  if (!draw_bands_run(b, s, bytes, size, window, &converted)) {
+  int converted = 0, direct = 0;
+  SDL_Rect area = {0};
+  int continuous = b->presented == window && b->canvas == s;
+  /* Offscreen draws and failures break the chain even if the list is cached. */
+  b->presented = NULL;
+  if (!draw_bands_run(b, s, bytes, size, window, &converted, &area)) {
     return 0;
   }
-  return !window ||
-         (converted ? !SDL_UpdateWindowSurface(window) : show_canvas(window, s));
+  if (!window) {
+    return 1;
+  }
+  if (!present_canvas(window, s, converted, continuous ? &area : NULL, &direct)) {
+    return 0;
+  }
+  if (direct && s->frame_size) {
+    b->presented = window;
+    b->canvas = s;
+  }
+  return 1;
 }
 
 static inline int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes,

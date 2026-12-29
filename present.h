@@ -66,15 +66,28 @@ static inline void copy_rgb(DrawOutput dest, const DrawSurface *draw) {
 }
 #endif
 
-static inline int show_canvas(SDL_Window *window, const DrawSurface *draw) {
+/* The area describes changes since the last successful window update.
+ * Still populate the entire current surface because SDL may rotate buffers. */
+static inline int present_canvas(SDL_Window *window, const DrawSurface *draw,
+                                 int converted, const SDL_Rect *area, int *direct) {
   if (!draw->pixels) {
     return 0;
   }
-  SDL_Surface *dest = SDL_GetWindowSurface(window);
-  DrawOutput out = draw_output(dest, draw);
-  if (out.pixels) {
-    copy_rgb(out, draw);
-    return !SDL_UpdateWindowSurface(window);
+  SDL_Surface *dest = NULL;
+  if (!converted) {
+    dest = SDL_GetWindowSurface(window);
+    DrawOutput out = draw_output(dest, draw);
+    if (out.pixels) {
+      copy_rgb(out, draw);
+      converted = 1;
+    }
+  }
+  if (converted) {
+    if (direct) {
+      *direct = 1;
+    }
+    return area && area->w ? !SDL_UpdateWindowSurfaceRects(window, area, 1)
+                           : !SDL_UpdateWindowSurface(window);
   }
   SDL_Surface *image =
       SDL_CreateRGBSurfaceWithFormatFrom(draw->pixels, draw->width, draw->height, 32,
@@ -86,6 +99,10 @@ static inline int show_canvas(SDL_Window *window, const DrawSurface *draw) {
            !SDL_UpdateWindowSurface(window);
   SDL_FreeSurface(image);
   return ok;
+}
+
+static inline int show_canvas(SDL_Window *window, const DrawSurface *draw) {
+  return present_canvas(window, draw, 0, NULL, NULL);
 }
 
 #endif

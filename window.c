@@ -174,6 +174,7 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
     return zx_boolean(updated);
   }
   if (!strcmp(op, "drawCanvas")) {
+    h->bands.presented = NULL;
     return zx_boolean(bytes && draw_canvas(draw, x, y, bytes, size) &&
                       show_canvas(h->window, draw));
   }
@@ -468,7 +469,8 @@ static ZxValue monitor(ZxRuntime *r, SDL_Window *window, int index) {
   return zx_array(r, fields, 8);
 }
 
-static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
+static ZxValue next_event(ZxRuntime *r, WindowHost *h, int wait) {
+  SDL_Window *window = h->window;
   SDL_Event e;
   while (wait ? SDL_WaitEvent(&e) : SDL_PollEvent(&e)) {
     if (e.type == SDL_QUIT) {
@@ -499,6 +501,8 @@ static ZxValue next_event(ZxRuntime *r, SDL_Window *window, int wait) {
     int type = 0, x = 0, y = 0;
     switch (e.type) {
     case SDL_WINDOWEVENT:
+      /* Even an exposure with no input requires a full repaint. */
+      h->bands.presented = NULL;
       switch (e.window.event) {
       case SDL_WINDOWEVENT_MINIMIZED:
       case SDL_WINDOWEVENT_MAXIMIZED:
@@ -702,6 +706,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     free(text);
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
+    h->bands.presented = NULL;
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
   } else if (!strncmp(op, "gpu", 3)) {
     return gpu_request(r, h, op, x, data);
@@ -725,7 +730,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     SDL_UnlockSurface(screen);
     return zx_number(red * 65536 + green * 256 + blue);
   } else if (!strcmp(op, "event")) {
-    return next_event(r, window, x);
+    return next_event(r, h, x);
   } else if (!strcmp(op, "title") && data.type == ZX_STRING) {
     char *title = zx_to_utf8(r, data);
     SDL_SetWindowTitle(window, title);
@@ -738,6 +743,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     SDL_GetWindowPosition(window, &x, &y);
     return pair(r, x, y);
   } else if (!strcmp(op, "size") && x > 0 && y > 0 && x <= 16384 && y <= 16384) {
+    h->bands.presented = NULL;
     SDL_SetWindowSize(window, x, y);
   } else if (!strcmp(op, "minSize") && x > 0 && y > 0) {
     SDL_SetWindowMinimumSize(window, x, y);
@@ -781,12 +787,16 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     return zx_void();
   } else if (!strcmp(op, "maximize")) {
+    h->bands.presented = NULL;
     SDL_MaximizeWindow(window);
   } else if (!strcmp(op, "minimize")) {
+    h->bands.presented = NULL;
     SDL_MinimizeWindow(window);
   } else if (!strcmp(op, "restore")) {
+    h->bands.presented = NULL;
     SDL_RestoreWindow(window);
   } else if (!strcmp(op, "visible")) {
+    h->bands.presented = NULL;
     if (x) {
       SDL_ShowWindow(window);
     } else {
@@ -799,6 +809,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "topmost")) {
     SDL_SetWindowAlwaysOnTop(window, x ? SDL_TRUE : SDL_FALSE);
   } else if (!strcmp(op, "fullscreen")) {
+    h->bands.presented = NULL;
     int active = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
     if (!active && x) {
       SDL_GetWindowPosition(window, &h->normal_x, &h->normal_y);

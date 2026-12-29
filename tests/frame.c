@@ -28,10 +28,19 @@ static int timed_update(SDL_Window *window) {
   return result;
 }
 
+static int timed_region(SDL_Window *window, const SDL_Rect *rects, int count) {
+  Uint64 start = SDL_GetPerformanceCounter();
+  int result = SDL_UpdateWindowSurfaceRects(window, rects, count);
+  updating += SDL_GetPerformanceCounter() - start;
+  return result;
+}
+
+#define SDL_UpdateWindowSurfaceRects timed_region
 #define SDL_SemWait timed_wait
 #define SDL_UpdateWindowSurface timed_update
 #include "../bands.h"
 #include "../present.h"
+#undef SDL_UpdateWindowSurfaceRects
 #undef SDL_SemWait
 #undef SDL_UpdateWindowSurface
 
@@ -69,7 +78,20 @@ static void measure(SDL_Window *window, int moving, int upload, int combined) {
   int slow[STAGES] = {0};
   double ms = 1000.0 / SDL_GetPerformanceFrequency();
   for (int frame = -20; frame < FRAMES; frame++) {
-    if (moving) {
+    if (moving == 2) {
+      /* Move a translucent cursor over the same textured background. */
+      int x = 400 + (frame & 15);
+      DrawColor tint = {255, 160, 16, 220};
+      DrawVertex cursor[4] = {{x, 310, 0, 0, tint},
+                              {x, 398, 0, 1, tint},
+                              {x + 88, 398, 1, 1, tint},
+                              {x + 88, 310, 1, 0, tint}};
+      if (frame == -20) {
+        list[n++] = DRAW_SHAPE | (4 << 8);
+        n += 4 * DRAW_VERTEX_WORDS;
+      }
+      memcpy(list + n - 4 * DRAW_VERTEX_WORDS, cursor, sizeof cursor);
+    } else if (moving) {
       float shift = (float)(frame & 15);
       for (int at = 6 + DRAW_STATE_WORDS; at < n; at += 1 + 4 * DRAW_VERTEX_WORDS) {
         for (int k = 0; k < 4; k++) {
@@ -117,10 +139,12 @@ static void measure(SDL_Window *window, int moving, int upload, int combined) {
   assert(!memcmp(s.pixels, reference.pixels, W * H * sizeof(DrawColor)));
   const char *names[] = {"draw", "wait", "convert", "update", "events", "total"};
   printf("%s, %d frames, %d threads. Times in ms\n",
-         combined ? "scrolling (draw includes conversion)"
-         : moving ? "scrolling"
-         : upload ? "unused upload"
-                  : "unchanged",
+         moving == 2
+             ? (combined ? "overlay region (draw includes conversion)" : "overlay full")
+         : combined ? "scrolling (draw includes conversion)"
+         : moving   ? "scrolling"
+         : upload   ? "unused upload"
+                    : "unchanged",
          FRAMES, bands.count + 1);
   for (int i = 0; i < STAGES; i++) {
     double *v = sample[i];
@@ -144,6 +168,8 @@ int main(void) {
   measure(window, 0, 1, 0);
   measure(window, 1, 0, 0);
   measure(window, 1, 0, 1);
+  measure(window, 2, 0, 0);
+  measure(window, 2, 0, 1);
   SDL_DestroyWindow(window);
   SDL_Quit();
 }

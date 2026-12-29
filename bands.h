@@ -67,7 +67,11 @@ static void draw_bands_free(DrawBands *b) {
 /* An unchanged prefix can have a different cursor or overlay at the end.
  * Include both tails so moving or removing a shape restores the old pixels.
  * Lines have different endpoint rounding. Leave them and clears to full replay. */
-static int draw_tail_rows(const char *bytes, size_t size, int *first, int *last) {
+typedef struct {
+  int left, top, right, bottom;
+} DrawBounds;
+
+static int draw_tail_bounds(const char *bytes, size_t size, DrawBounds *box) {
   while (size >= 4) {
     uint32_t head;
     memcpy(&head, bytes, 4);
@@ -84,16 +88,23 @@ static int draw_tail_rows(const char *bytes, size_t size, int *first, int *last)
       return 0;
     }
     for (unsigned i = 0; i < count; i++) {
-      float y;
+      float x, y;
+      memcpy(&x, bytes, 4);
       memcpy(&y, bytes + 4, 4);
-      if (!(y > -1e5f && y < 1e5f)) {
+      if (!(x > -1e5f && x < 1e5f && y > -1e5f && y < 1e5f)) {
         return 0;
       }
-      if (y < *first) {
-        *first = (int)floorf(y);
+      if (x < box->left) {
+        box->left = (int)floorf(x);
       }
-      if (y > *last) {
-        *last = (int)ceilf(y);
+      if (x > box->right) {
+        box->right = (int)ceilf(x);
+      }
+      if (y < box->top) {
+        box->top = (int)floorf(y);
+      }
+      if (y > box->bottom) {
+        box->bottom = (int)ceilf(y);
       }
       bytes += sizeof(DrawVertex);
       size -= sizeof(DrawVertex);
@@ -123,18 +134,22 @@ static int draw_overlay(DrawSurface *s, const char *bytes, size_t size) {
     }
     at += length;
   }
-  int first = s->height, last = 0;
-  if (!draw_tail_rows(s->frame + at, s->frame_size - at, &first, &last) ||
-      !draw_tail_rows(bytes + at, size - at, &first, &last)) {
+  DrawBounds box = {s->width, s->height, 0, 0};
+  if (!draw_tail_bounds(s->frame + at, s->frame_size - at, &box) ||
+      !draw_tail_bounds(bytes + at, size - at, &box)) {
     return 0;
   }
-  first = first < 0 ? 0 : first;
-  last = last > s->height ? s->height : last;
-  if (last <= first || last - first > s->height / DRAW_BANDS) {
+  int left = box.left < 0 ? 0 : box.left;
+  int right = box.right > s->width ? s->width : box.right;
+  int first = box.top < 0 ? 0 : box.top;
+  int last = box.bottom > s->height ? s->height : box.bottom;
+  if (last <= first || right <= left || last - first > s->height / DRAW_BANDS) {
     return 0;
   }
   s->first_row = first;
   s->last_row = last;
+  s->first_col = left;
+  s->last_col = right;
   return 1;
 }
 
@@ -149,6 +164,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
   }
   if (size <= s->frame_capacity && draw_overlay(s, bytes, size)) {
     int ok = draw_run(s, bytes, size);
+    s->first_col = s->last_col = 0;
     s->first_row = 0;
     s->last_row = s->height;
     if (ok) {

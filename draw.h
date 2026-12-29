@@ -62,6 +62,8 @@ typedef struct DrawSurface {
   size_t frame_size, frame_capacity;
   /* The rows to fill. Threads share a canvas by taking a band of rows each. */
   int first_row, last_row;
+  /* Only overlay replay restricts columns. Zero last_col means full width. */
+  int first_col, last_col;
 } DrawSurface;
 
 typedef struct DrawColumn {
@@ -720,13 +722,22 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   int x0 = draw_low(a.x, b.x, c.x), x1 = draw_high(a.x, b.x, c.x, s->width);
   int y0 = draw_low(a.y, b.y, c.y), y1 = draw_high(a.y, b.y, c.y, s->last_row);
   y0 = y0 < s->first_row ? s->first_row : y0;
+  /* Keep the same rasterizer choice as an unclipped replay. */
+  int wide = x1 - x0 >= 12;
+  if (s->last_col) {
+    x0 = x0 < s->first_col ? s->first_col : x0;
+    x1 = x1 > s->last_col ? s->last_col : x1;
+    if (x0 >= x1) {
+      return;
+    }
+  }
   int solid = !memcmp(&a.tint, &b.tint, 4) && !memcmp(&a.tint, &c.tint, 4);
   int white =
       solid && a.tint.r == 255 && a.tint.g == 255 && a.tint.b == 255 && a.tint.a == 255;
   int eu = draw_edge(&b, &c), ev = draw_edge(&c, &a), ew = draw_edge(&a, &b);
   int near = fabsf(a.x) < 1e5f && fabsf(a.y) < 1e5f && fabsf(b.x) < 1e5f &&
              fabsf(b.y) < 1e5f && fabsf(c.x) < 1e5f && fabsf(c.y) < 1e5f;
-  if (near && !state->texture && !state->blend && x1 - x0 >= 12) {
+  if (near && !state->texture && !state->blend && wide) {
     if (solid || !(a.tint.r | a.tint.g | a.tint.b | b.tint.r | b.tint.g | b.tint.b |
                    c.tint.r | c.tint.g | c.tint.b)) {
       draw_spans(s, &a, &b, &c, x0, x1, y0, y1, solid ? 0 : area);
@@ -734,7 +745,7 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
     }
   }
   if (near && white && state->texture && !state->filter && !state->blend && !plane &&
-      x1 - x0 >= 12) {
+      wide) {
     draw_spans(s, &a, &b, &c, x0, x1, y0, y1, area);
     return;
   }
@@ -810,6 +821,9 @@ static int draw_strip(DrawSurface *s, const DrawVertex *v) {
   int left = (int)ceil((double)a->x - .5), right = (int)ceil((double)c->x - .5);
   left = left < 0 ? 0 : left;
   right = right > s->width ? s->width : right;
+  if (s->last_col && (left < s->first_col || right > s->last_col)) {
+    return 0;
+  }
   if (left >= right || bottom - top < 2 * (right - left) ||
       !draw_inside(&s->state, left, top) ||
       !draw_inside(&s->state, right - 1, bottom - 1)) {
@@ -988,6 +1002,10 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
   y1 -= y0 < y1 && y1 - 0.5f >= bottom;
   y0 = y0 < s->first_row ? s->first_row : y0;
   y1 = y1 > s->last_row ? s->last_row : y1;
+  if (s->last_col) {
+    x0 = x0 < s->first_col ? s->first_col : x0;
+    x1 = x1 > s->last_col ? s->last_col : x1;
+  }
   if (state->clipping) {
     const float *c = state->clip;
     while (x0 < x1 && !(x0 >= c[0])) {
@@ -1129,8 +1147,8 @@ static void draw_line(DrawSurface *s, const DrawVertex *a, const DrawVertex *b) 
     float t = (i + 0.5f - first) / (last - first);
     int x = horizontal ? i : draw_floor(a->x + dx * t - 0.00001f);
     int y = horizontal ? draw_floor(a->y + dy * t + 0.00001f) : i;
-    if (x < 0 || y < s->first_row || x >= s->width || y >= s->last_row ||
-        !draw_inside(&s->state, x, y)) {
+    if (x < s->first_col || (s->last_col && x >= s->last_col) || y < s->first_row ||
+        x >= s->width || y >= s->last_row || !draw_inside(&s->state, x, y)) {
       continue;
     }
     float k = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -1234,6 +1252,15 @@ static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
       if ((w[1] != s->width || w[2] != s->height) &&
           !draw_canvas(s, w[1], w[2], NULL, 0)) {
         return 0;
+      }
+      if (s->last_col) {
+        for (int y = s->first_row; y < s->last_row; y++) {
+          DrawColor *row = s->pixels + (size_t)s->width * y;
+          for (int x = s->first_col; x < s->last_col; x++) {
+            memcpy(row + x, w, 4);
+          }
+        }
+        continue;
       }
       size_t end = (size_t)s->width * s->last_row;
       for (size_t i = (size_t)s->width * s->first_row; i < end; i++) {

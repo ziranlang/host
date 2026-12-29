@@ -710,6 +710,7 @@ static void moving_overlay(int bench) {
       assert(!draw_overlay(&probe, (const char *)list, size - 1));
       assert(draw_overlay(&probe, (const char *)list, size));
       assert(probe.first_row == 112 && probe.last_row == 292);
+      assert(probe.first_col == 320 && probe.last_col == 408);
     }
     Uint64 start = SDL_GetPerformanceCounter();
     assert(draw_bands(&pool, &s, (const char *)list, size));
@@ -719,11 +720,92 @@ static void moving_overlay(int bench) {
       assert(draw_run(&ref, (const char *)list, size));
       assert(!memcmp(ref.pixels, s.pixels, W * H * 4));
       assert(!s.first_row && s.last_row == H);
+      assert(!s.first_col && !s.last_col);
     }
   }
   if (bench) {
     qsort(times, 101, sizeof(double), compare);
     printf("moving overlay median %.3f ms p90 %.3f ms\n", times[50], times[90]);
+  }
+  draw_bands_free(&pool);
+  draw_free(&ref);
+  draw_free(&s);
+}
+
+/* Changing one small triangle must leave the rest of every row alone, even
+ * when an earlier primitive spans the whole canvas. Replay it over sentinel
+ * pixels too, so an accidental full-width clear cannot pass on equal colors. */
+static void overlay_columns(void) {
+  enum { W = 157, H = 107 };
+
+  DrawSurface s = {0}, ref = {0};
+  DrawBands pool = {0};
+  DrawColor texture[32 * 32];
+  for (int i = 0; i < 1024; i++) {
+    texture[i] = (DrawColor){i, i * 5, i * 17, i * 29};
+  }
+  assert(draw_texture(&s, 1, 32, (const char *)texture, sizeof texture));
+  assert(draw_texture(&ref, 1, 32, (const char *)texture, sizeof texture));
+  int32_t list[4096] = {DRAW_CLEAR, 0x21324567, W, H, DRAW_STATE};
+  int n = 5 + DRAW_STATE_WORDS;
+  DrawVertex v[4];
+  for (int i = 0; i < 72; i++) {
+    int count = i < 70 ? 4 : i == 70 ? 2 : 3;
+    quad(v, 2 * i, -5, 14, 131, 0, 0, 1, 1, white);
+    if (i >= 70) {
+      quad(v, -1, 44, 160, 15, 0, 0, 1, 1, (DrawColor){22, 95, 123, 170});
+      if (i == 70) {
+        v[1].x = 159;
+      } else {
+        v[1].tint.a = 0;
+      }
+    }
+    list[n++] = DRAW_SHAPE | (count << 8);
+    memcpy(list + n, v, count * sizeof(*v));
+    n += count * DRAW_VERTEX_WORDS;
+  }
+  list[n++] = DRAW_STATE;
+  list[n] = 1;
+  list[n + 8] = 1;
+  float clip[] = {2.2f, 3, 153, 90};
+  memcpy(list + n + 9, clip, sizeof clip);
+  n += DRAW_STATE_WORDS;
+  quad(v, -4.5f, 0, 168, 105, 0, 0, 1, 1, white);
+  list[n++] = DRAW_SHAPE | (4 << 8);
+  memcpy(list + n, v, sizeof v);
+  n += 4 * DRAW_VERTEX_WORDS;
+  list[n++] = DRAW_STATE;
+  n += DRAW_STATE_WORDS;
+  list[n++] = DRAW_SHAPE | (3 << 8);
+  size_t size = (n + 3 * DRAW_VERTEX_WORDS) * 4;
+  const char *bytes = (const char *)list;
+  for (int i = 0; i < 80; i++) {
+    float x = i * 2.25f - 8;
+    quad(v, x, 42.5f, 9.5f, 17.25f, 0, 0, 1, 1, (DrawColor){63, 16, i, 203});
+    memcpy(list + n, v, 3 * sizeof(*v));
+    assert(draw_run(&ref, bytes, size));
+    if (i && i <= 73 && pool.count) {
+      DrawSurface probe = s;
+      DrawColor saved[W * H];
+      memset(saved, 0x5a, sizeof saved);
+      probe.pixels = saved;
+      probe.columns = NULL;
+      probe.column_count = 0;
+      assert(draw_overlay(&probe, bytes, size));
+      assert(draw_run(&probe, bytes, size));
+      for (int y = 0; y < H; y++) {
+        for (int col = 0; col < W; col++) {
+          int pos = y * W + col;
+          int inside = y >= 42 && y < 60 && col >= (int)floorf(x - 2.25f) &&
+                       col < (int)ceilf(x + 9.5f);
+          DrawColor expected = inside ? ref.pixels[pos] : (DrawColor){90, 90, 90, 90};
+          assert(!memcmp(saved + pos, &expected, 4));
+        }
+      }
+      free(probe.columns);
+    }
+    assert(draw_bands(&pool, &s, bytes, size));
+    assert(!memcmp(ref.pixels, s.pixels, W * H * 4));
   }
   draw_bands_free(&pool);
   draw_free(&ref);
@@ -751,6 +833,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   moving_overlay(0);
+  overlay_columns();
   strip_coverage();
   triangle_coverage(0, 0, 0);
   triangle_coverage(1, 0, 0);

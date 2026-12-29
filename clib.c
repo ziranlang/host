@@ -563,6 +563,31 @@ static ZxValue host_identity(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     values[1] = zx_number(session);
     return zx_array(r, values, 2);
+  } else if (kind == 7 || kind == 8 || kind == 9 || kind == 10) {
+    /* Only calling-process controls. Never forward a guest opcode or pointer. */
+    int result;
+    if (kind == 7 || kind == 9) {
+      double value = argument_number(args, n, 1, "host.identity");
+      if (!(value >= 0 && value <= INT32_MAX && floor(value) == value)) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      result = prctl(kind == 7 ? PR_SET_PDEATHSIG : PR_SET_DUMPABLE,
+                     (unsigned long)value, 0UL, 0UL, 0UL);
+    } else if (kind == 8) {
+      int signal_number;
+      if (prctl(PR_GET_PDEATHSIG, &signal_number, 0UL, 0UL, 0UL) < 0) {
+        return failure(r);
+      }
+      result = signal_number;
+    } else {
+      result = prctl(PR_GET_DUMPABLE, 0UL, 0UL, 0UL, 0UL);
+    }
+    if (result < 0) {
+      return failure(r);
+    }
+    values[1] = zx_number(result);
+    return zx_array(r, values, 2);
   } else if (kind == 5) {
     int count = getgroups(0, NULL);
     if (count < 0) {

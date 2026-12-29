@@ -3,6 +3,7 @@
 #include "bands.h"
 #include "draw.h"
 #include "gpu.h"
+#include "present.h"
 #include "services.h"
 #include "zx/numeric_views.h"
 #include <SDL.h>
@@ -91,23 +92,6 @@ static int present(SDL_Window *window, int width, int height, ZxValue pixels,
     ok = dest && !SDL_BlitScaled(image, NULL, dest, NULL) &&
          !SDL_UpdateWindowSurface(window);
   }
-  SDL_FreeSurface(image);
-  return ok;
-}
-
-static int show_canvas(SDL_Window *window, const DrawSurface *draw) {
-  if (!draw->pixels) {
-    return 0;
-  }
-  SDL_Surface *image =
-      SDL_CreateRGBSurfaceWithFormatFrom(draw->pixels, draw->width, draw->height, 32,
-                                         draw->width * 4, SDL_PIXELFORMAT_RGBA32);
-  SDL_Surface *dest = SDL_GetWindowSurface(window);
-  if (image) {
-    SDL_SetSurfaceBlendMode(image, SDL_BLENDMODE_NONE);
-  }
-  int ok = image && dest && !SDL_BlitScaled(image, NULL, dest, NULL) &&
-           !SDL_UpdateWindowSurface(window);
   SDL_FreeSurface(image);
   return ok;
 }

@@ -563,6 +563,19 @@ static ZxValue host_identity(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     values[1] = zx_number(session);
     return zx_array(r, values, 2);
+  } else if (kind == 11) {
+    /* The image may move itself, never another process. The kernel checks
+     * group membership against the caller's session. */
+    double group = argument_number(args, n, 1, "host.identity");
+    if (!(group >= 0 && group <= INT32_MAX && floor(group) == group)) {
+      errno = EINVAL;
+      return failure(r);
+    }
+    if (setpgid(0, (pid_t)group)) {
+      return failure(r);
+    }
+    values[1] = zx_number(0);
+    return zx_array(r, values, 2);
   } else if (kind == 7 || kind == 8 || kind == 9 || kind == 10) {
     /* Only calling-process controls. Never forward a guest opcode or pointer. */
     int result;

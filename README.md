@@ -54,7 +54,8 @@ Requests 3 and 4 take a PID and read the process group or session. Request 5
 reads the supplementary groups. Request 6 calls `setsid()` for the
 calling process and returns its new session ID. Requests 7 and 8 set and
 read the calling thread's Linux parent-death signal. Requests 9 and 10 set
-and read process dumpability. Credentials stay unchanged.
+and read process dumpability. Request 11 takes a process group ID and calls
+`setpgid(0, group)` for the calling process only. Credentials stay unchanged.
 The provider uses system calls directly and bundles no upstream implementation.
 
 ## System and process data

@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Linux processes can lower their own core dump limits, control dumpability and request a signal on parent exit.
+- Linux processes can change their own process group, lower core dump limits, control dumpability and request a signal on parent exit.
 - The native software renderer reuses unchanged frames even during offscreen texture uploads, preserves large background textures behind moving sprites, redraws and sends only the old and new cursor area to the window when possible, balances clustered sprites across drawing threads, picks up delayed work, draws point-filtered sprites at fractional zoom, sloped textures with transparency and black fades faster and uploads only changed texture regions.
 - The Linux window service keeps textures and a canvas and draws `ziran/raylib` primitives in native code. It draws and converts pixels for the window on four threads, runs GLSL programs on the GPU and lets a waiting program sleep.
 - Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.

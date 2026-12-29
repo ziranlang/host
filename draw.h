@@ -38,7 +38,7 @@ typedef struct {
 
 typedef struct {
   DrawTexture *texture;
-  int blend, filter, wrap, flipped, clipping;
+  int blend, filter, wrap, flipped, clipping, rgba;
   float clip[4];
   DrawRule rgb, alpha;
 } DrawState;
@@ -287,8 +287,38 @@ static uint8_t draw_channel(const DrawState *state, int s, int d, int sa, int da
   return value > 255 ? 255 : value < 0 ? 0 : (uint8_t)value;
 }
 
-static inline void draw_pixel(const DrawState *state, DrawColor *to, DrawColor c) {
+/* Textured alpha uses the RGBA8 attachment's fixed-point factors. For
+ * p = channel * weight, (257*p + 32768) >> 16 equals (p + (p >> 8) + 128)
+ * >> 8. None of the four 16-bit lanes can carry into the next. */
+static inline uint64_t draw_scaled(DrawColor c, unsigned weight) {
+  uint32_t word;
+  memcpy(&word, &c, 4);
+  const uint64_t mask = UINT64_C(0x00ff00ff00ff00ff);
+  uint64_t lanes = (word | ((uint64_t)word << 24)) & mask;
+  uint64_t q = lanes * weight;
+  return ((q + ((q >> 8) & mask) + UINT64_C(0x0080008000800080)) >> 8) & mask;
+}
+
+static inline void draw_over(DrawColor *dst, DrawColor c) {
+  if (c.a == 255) {
+    *dst = c;
+    return;
+  }
+  if (!c.a) {
+    return;
+  }
+  uint64_t result = draw_scaled(c, c.a) + draw_scaled(*dst, 255 - c.a);
+  uint32_t word = (uint32_t)(result | (result >> 24));
+  memcpy(dst, &word, 4);
+}
+
+static inline void draw_pixel(const DrawState *state, DrawColor *to, DrawColor c,
+                              int textured) {
   if (state->blend == 0) {
+    if (textured) {
+      draw_over(to, c);
+      return;
+    }
     if (c.a == 255) {
       *to = c;
       return;
@@ -359,8 +389,9 @@ static DrawColor draw_sample(const DrawState *state, float s, float t) {
 }
 
 static inline DrawColor draw_tint(DrawColor a, DrawColor b) {
-  return (DrawColor){(uint8_t)(a.r * b.r / 255), (uint8_t)(a.g * b.g / 255),
-                     (uint8_t)(a.b * b.b / 255), (uint8_t)(a.a * b.a / 255)};
+  return (DrawColor){
+      (uint8_t)((a.r * b.r + 127) / 255), (uint8_t)((a.g * b.g + 127) / 255),
+      (uint8_t)((a.b * b.b + 127) / 255), (uint8_t)((a.a * b.a + 127) / 255)};
 }
 
 static int draw_inside(const DrawState *state, int x, int y) {
@@ -498,7 +529,7 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
             draw_sample(state, r, plane ? q : u * a.v + v * b.v + w * c.v);
         col = white ? texel : draw_tint(texel, col);
       }
-      draw_pixel(state, row + x, col);
+      draw_pixel(state, row + x, col, state->texture != NULL);
     }
   }
 }
@@ -511,47 +542,27 @@ static int draw_shared(const DrawVertex *v, int x, int y) {
          (two > 0 || (two == 0 && draw_edge(&v[2], &v[0])));
 }
 
-/* Four independent 16-bit products. Round source and destination separately,
- * including alpha. For p <= 255*255, (p+127)/255 equals (q+(q>>8))>>8
- * with q=p+128. Neither the products nor the rounding carry between lanes. */
-static inline uint64_t draw_scaled(DrawColor c, unsigned weight) {
-  uint32_t word;
-  memcpy(&word, &c, 4);
-  const uint64_t mask = UINT64_C(0x00ff00ff00ff00ff);
-  uint64_t lanes = (word | ((uint64_t)word << 24)) & mask;
-  uint64_t q = lanes * weight + UINT64_C(0x0080008000800080);
-  return ((q + ((q >> 8) & mask)) >> 8) & mask;
-}
-
-static inline void draw_over(DrawColor *dst, DrawColor c) {
-  if (c.a == 255) {
-    *dst = c;
-    return;
-  }
-  if (!c.a) {
-    return;
-  }
-  uint64_t result = draw_scaled(c, c.a) + draw_scaled(*dst, 255 - c.a);
-  uint32_t word = (uint32_t)(result | (result >> 24));
-  memcpy(dst, &word, 4);
-}
-
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
 #include <emmintrin.h>
 
-/* Two RGBA pixels in 16-bit lanes. Multiplying a biased product by 257
- * and keeping the high half implements /255 with the same rounding as
- * draw_scaled (bias 128) or truncation as in draw_tint (bias 1). */
-static inline __m128i draw_products(__m128i c, __m128i weight, int bias) {
-  __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, weight), _mm_set1_epi16(bias));
+/* Apply the same fixed-point blend as draw_scaled to two RGBA pixels. */
+static inline __m128i draw_products(__m128i c, __m128i weight) {
+  __m128i q = _mm_mullo_epi16(c, weight);
+  q = _mm_add_epi16(q, _mm_srli_epi16(q, 8));
+  return _mm_srli_epi16(_mm_add_epi16(q, _mm_set1_epi16(128)), 8);
+}
+
+/* Modulation rounds to the nearest byte before blending. */
+static inline __m128i draw_modulate(__m128i c, __m128i tint) {
+  __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, tint), _mm_set1_epi16(128));
   return _mm_mulhi_epu16(q, _mm_set1_epi16(257));
 }
 
 static inline __m128i draw_pair(__m128i src, __m128i dst) {
   __m128i a = _mm_shufflelo_epi16(src, 255);
   a = _mm_shufflehi_epi16(a, 255);
-  return _mm_add_epi16(draw_products(src, a, 128),
-                       draw_products(dst, _mm_sub_epi16(_mm_set1_epi16(255), a), 128));
+  return _mm_add_epi16(draw_products(src, a),
+                       draw_products(dst, _mm_sub_epi16(_mm_set1_epi16(255), a)));
 }
 
 /* A point-sampled span can read consecutive pixels or every other pixel
@@ -575,8 +586,8 @@ static inline void draw_block(DrawColor *row, const DrawColor *src, int step,
   }
   __m128i lo = _mm_unpacklo_epi8(pixels, zero), hi = _mm_unpackhi_epi8(pixels, zero);
   if (!white) {
-    lo = draw_products(lo, tint, 1);
-    hi = draw_products(hi, tint, 1);
+    lo = draw_modulate(lo, tint);
+    hi = draw_modulate(hi, tint);
   }
   __m128i dst = _mm_loadu_si128((const __m128i_u *)row);
   lo = draw_pair(lo, _mm_unpacklo_epi8(dst, zero));
@@ -618,7 +629,7 @@ static inline void draw_span(DrawColor *row, const DrawColor *src,
 }
 
 /* An upright textured quad of one tint. Every row uses the same texture columns,
- * so they are found once. The result equals two calls of draw_triangle. */
+ * so they are found once. Coverage follows zr_rectangle or zr_triangle. */
 static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane) {
   const DrawState *state = &s->state;
   const DrawTexture *t = state->texture;
@@ -687,6 +698,11 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
    * products are exact, so the two edge tests are complementary. */
   int exact = (right - left) * (bottom - top) <= 8388608 && left == floorf(left) &&
               right == floorf(right) && top == floorf(top) && bottom == floorf(bottom);
+  /* zr_rectangle covers each pixel once. Other vertex orders and formats
+   * still use the two independent edge tests of zr_triangle. */
+  if (point && state->rgba && v[0].x == v[1].x && v[0].x < v[2].x && v[0].y < v[2].y) {
+    exact = 1;
+  }
   float slope = (v[2].x - v[0].x) / (v[2].y - v[0].y);
   for (int y = y0; y < y1; y++) {
     if (!draw_inside(state, x0, y)) {
@@ -751,7 +767,7 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
       c = white ? c : draw_tint(c, tint);
       int times = fabsf(x + 0.5f - shared) > 2 ? 1 : draw_shared(v, x, y);
       while (times--) {
-        draw_pixel(state, row + x, c);
+        draw_pixel(state, row + x, c, 1);
       }
     }
   }
@@ -785,7 +801,7 @@ static void draw_line(DrawSurface *s, const DrawVertex *a, const DrawVertex *b) 
     DrawColor col = {
         draw_lerp(a->tint.r, b->tint.r, k), draw_lerp(a->tint.g, b->tint.g, k),
         draw_lerp(a->tint.b, b->tint.b, k), draw_lerp(a->tint.a, b->tint.a, k)};
-    draw_pixel(&s->state, s->pixels + (size_t)y * s->width + x, col);
+    draw_pixel(&s->state, s->pixels + (size_t)y * s->width + x, col, 0);
   }
 }
 
@@ -823,6 +839,7 @@ static int draw_state(DrawSurface *s, const char *at) {
                  .wrap = w[3],
                  .flipped = w[4],
                  .clipping = w[8],
+                 .rgba = w[13],
                  .rgb = {w[5] & 0xffff, w[5] >> 16 & 0xffff, w[6] & 0xffff},
                  .alpha = {w[7] & 0xffff, w[7] >> 16 & 0xffff, w[6] >> 16 & 0xffff}};
   memcpy(n.clip, w + 9, sizeof n.clip);

@@ -102,13 +102,24 @@ static void benchmark(int mode, int ids, int scale) {
   draw_free(&s);
 }
 
+/* Independent RGBA8 model, with each factor repeated to 16 bits. */
+static unsigned product(unsigned x, unsigned factor) {
+  return (x * factor * 257u + 32768u) >> 16;
+}
+
+static DrawColor reference_over(DrawColor s, DrawColor d) {
+  unsigned a = s.a, b = 255 - a;
+  return (DrawColor){
+      product(s.r, a) + product(d.r, b), product(s.g, a) + product(d.g, b),
+      product(s.b, a) + product(d.b, b), product(s.a, a) + product(d.a, b)};
+}
+
 static void alpha_test(void) {
-  DrawState state = {0};
   for (int a = 0; a < 256; a++) {
     for (int x = 0; x < 256; x++) {
       for (int y = 0; y < 256; y++) {
-        DrawColor src = {x, 255 - x, y, a}, dst = {y, y, x, 255 - y}, expected = dst;
-        draw_pixel(&state, &expected, src);
+        DrawColor src = {x, 255 - x, y, a}, dst = {y, y, x, 255 - y};
+        DrawColor expected = reference_over(src, dst);
         draw_over(&dst, src);
         assert(!memcmp(&dst, &expected, 4));
       }
@@ -119,7 +130,6 @@ static void alpha_test(void) {
 /* Exercise short spans, both sample strides and unaligned starts. Include
  * the last texel of the source and compare untouched neighbors as well. */
 static void spans(void) {
-  DrawState state = {0};
   DrawColor src[65] = {0}, dst[37], expected[37];
   DrawColumn cols[37] = {0};
   for (int i = 0; i < 8192; i++) {
@@ -139,7 +149,10 @@ static void spans(void) {
       cols[x].left = k;
       int a = i % 7 == 0 ? 0 : i % 7 == 1 ? 255 : next_random() % 256;
       src[k] = (DrawColor){next_random(), next_random(), next_random(), a};
-      draw_pixel(&state, expected + x, draw_tint(src[k], tint));
+      DrawColor c = src[k];
+      DrawColor modulated = {(c.r * tint.r + 127) / 255, (c.g * tint.g + 127) / 255,
+                             (c.b * tint.b + 127) / 255, (c.a * tint.a + 127) / 255};
+      expected[x] = reference_over(modulated, expected[x]);
     }
     draw_span(dst, src, cols, start, start + length, step, 0, tint, plain);
     assert(!memcmp(dst, expected, sizeof dst));
@@ -258,6 +271,35 @@ static void differential(void) {
   draw_free(&ref);
 }
 
+/* A fractional, pale glyph would show an extra or missing diagonal pixel
+ * if the two triangles were allowed to round their edges independently. */
+static void rectangle_coverage(void) {
+  DrawSurface s = {0};
+  DrawColor pixel = {195, 135, 91, 113};
+  assert(draw_canvas(&s, 40, 50, NULL, 0));
+  assert(draw_texture(&s, 73, 1, (const char *)&pixel, 4));
+  int32_t words[DRAW_STATE_WORDS] = {73};
+  words[13] = 1;
+  assert(draw_state(&s, (char *)words));
+  DrawVertex v[4];
+  quad(v, 0.2f, 9.2f, 37.1f, 37.1f, 0, 0, 1, 1, white);
+  DrawPlane plane;
+  assert(draw_plane(&s, v, &plane));
+  memset(s.pixels, 0, 40 * 50 * 4);
+  assert(draw_quad(&s, v, &plane));
+  DrawColor clear = {0}, covered = reference_over(pixel, clear);
+  int ambiguous = 0;
+  for (int y = 0; y < 50; y++) {
+    for (int x = 0; x < 40; x++) {
+      int inside = x < 37 && y >= 9 && y < 46;
+      ambiguous += inside && draw_shared(v, x, y) != 1;
+      assert(!memcmp(s.pixels + y * 40 + x, inside ? &covered : &clear, 4));
+    }
+  }
+  assert(ambiguous);
+  draw_free(&s);
+}
+
 static void texture_regions(void) {
   DrawSurface s = {0};
   int32_t patch[] = {30, 30, 0, 1, 2, 3};
@@ -366,6 +408,7 @@ static void pending_band(void) {
 
 int main(int argc, char **argv) {
   spans();
+  rectangle_coverage();
   pending_band();
   texture_regions();
   repeated_frames();

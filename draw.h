@@ -566,11 +566,57 @@ static void draw_fade(DrawColor *row, int left, int right, float py, float area,
   }
 }
 
+/* Compute the same barycentric coordinates as draw_triangle for a plain
+ * point-sampled texture. Only truncate coordinates known to be in range.
+ * Wrapped and flipped edges still follow draw_sample's addressing rules. */
+static void draw_points(const DrawState *state, DrawColor *row, int left, int right,
+                        float py, float area, const DrawVertex *a, const DrawVertex *b,
+                        const DrawVertex *c) {
+  int x = left;
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+  const DrawTexture *t = state->texture;
+  /* Floats represent these bounds exactly. Uploads cap height at 65536. */
+  if (!state->flipped && t->width <= 16777216) {
+    __m128 width = _mm_set1_ps(t->width), height = _mm_set1_ps(t->height);
+    for (; x + 4 <= right; x += 4) {
+      __m128 px = _mm_add_ps(_mm_set1_ps(x), _mm_setr_ps(.5f, 1.5f, 2.5f, 3.5f));
+      __m128 u = draw_weights(b, c, px, py, area);
+      __m128 v = draw_weights(c, a, px, py, area);
+      __m128 w = draw_weights(a, b, px, py, area);
+      __m128 sx = u * _mm_set1_ps(a->u) + v * _mm_set1_ps(b->u) + w * _mm_set1_ps(c->u);
+      __m128 sy = u * _mm_set1_ps(a->v) + v * _mm_set1_ps(b->v) + w * _mm_set1_ps(c->v);
+      sx = _mm_mul_ps(sx, width);
+      sy = _mm_mul_ps(sy, height);
+      __m128 valid = _mm_and_ps(_mm_cmplt_ps(sx, width), _mm_cmplt_ps(sy, height));
+      valid = _mm_and_ps(valid, _mm_cmpge_ps(sx, _mm_setzero_ps()));
+      valid = _mm_and_ps(valid, _mm_cmpge_ps(sy, _mm_setzero_ps()));
+      if (_mm_movemask_ps(valid) != 15) {
+        break;
+      }
+      int ix[4], iy[4];
+      _mm_storeu_si128((__m128i_u *)ix, _mm_cvttps_epi32(sx));
+      _mm_storeu_si128((__m128i_u *)iy, _mm_cvttps_epi32(sy));
+      for (int k = 0; k < 4; k++) {
+        draw_over(row + x + k, t->pixels[(size_t)iy[k] * t->width + ix[k]]);
+      }
+    }
+  }
+#endif
+  for (; x < right; x++) {
+    float px = x + 0.5f;
+    float u = draw_cross(b, c, px, py) / area;
+    float v = draw_cross(c, a, px, py) / area;
+    float w = draw_cross(a, b, px, py) / area;
+    draw_over(row + x, draw_sample(state, u * a->u + v * b->u + w * c->u,
+                                   u * a->v + v * b->v + w * c->v));
+  }
+}
+
 static void draw_spans(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
                        const DrawVertex *c, int x0, int x1, int y0, int y1,
-                       float fade_area) {
+                       float area) {
   DrawColor color = a->tint;
-  if (!color.a && !fade_area) {
+  if (!color.a && !area) {
     return;
   }
   if (s->state.clipping) {
@@ -603,8 +649,10 @@ static void draw_spans(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
     draw_cut(b, c, y + 0.5f, &left, &right);
     draw_cut(c, a, y + 0.5f, &left, &right);
     DrawColor *row = s->pixels + (size_t)y * s->width;
-    if (fade_area) {
-      draw_fade(row, left, right, y + 0.5f, fade_area, a, b, c);
+    if (s->state.texture) {
+      draw_points(&s->state, row, left, right, y + 0.5f, area, a, b, c);
+    } else if (area) {
+      draw_fade(row, left, right, y + 0.5f, area, a, b, c);
     } else if (color.a == 255) {
       for (int x = left; x < right; x++) {
         row[x] = color;
@@ -647,6 +695,11 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
       draw_spans(s, &a, &b, &c, x0, x1, y0, y1, solid ? 0 : area);
       return;
     }
+  }
+  if (near && white && state->texture && !state->filter && !state->blend && !plane &&
+      x1 - x0 >= 12) {
+    draw_spans(s, &a, &b, &c, x0, x1, y0, y1, area);
+    return;
   }
   int weights = !solid || (state->texture && !plane);
   for (int y = y0; y < y1; y++) {

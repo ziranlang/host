@@ -408,10 +408,17 @@ static void pending_band(void) {
 
 /* Reference coverage tests every pixel independently, including centers on
  * shared edges. Compare fractional clips, both windings and partial bands. */
-static void untextured_triangles(int fade) {
+static void triangle_coverage(int fade, int textured) {
   enum { W = 83, H = 41 };
 
-  DrawColor expected[W * H], actual[W * H];
+  DrawColor expected[W * H], actual[W * H], pixels[37 * 29];
+  DrawTexture texture = {.width = 37, .height = 29, .pixels = pixels};
+  if (textured) {
+    for (int j = 0; j < 37 * 29; j++) {
+      pixels[j] =
+          (DrawColor){next_random(), next_random(), next_random(), next_random()};
+    }
+  }
   DrawSurface s = {.width = W, .height = H, .pixels = actual};
   for (int i = 0; i < 4000; i++) {
     DrawColor tint = {next_random(), next_random(), next_random(),
@@ -426,6 +433,17 @@ static void untextured_triangles(int fade) {
         v[j].tint = (DrawColor){0, 0, 0, i % 3 && j < 2 ? j * 255u : next_random()};
       }
     }
+    if (textured) {
+      for (int j = 0; j < 3; j++) {
+        v[j].tint = white;
+        v[j].u = (next_random() % 33) / 32.0f;
+        v[j].v = (next_random() % 33) / 32.0f;
+      }
+      if (i % 3 == 0) {
+        v[0].u = -0.25f;
+        v[1].v = 1.75f;
+      }
+    }
     if (i % 4 == 0) {
       v[1].x = v[0].x;
     }
@@ -438,6 +456,11 @@ static void untextured_triangles(int fade) {
     s.first_row = i % 9;
     s.last_row = H - i % 8;
     s.state = (DrawState){.clipping = i % 2, .clip = {8.25f, 5.5f, 62.5f, 25.75f}};
+    if (textured) {
+      s.state.texture = &texture;
+      s.state.wrap = i % 4;
+      s.state.flipped = i % 5 == 0;
+    }
     for (int j = 0; j < W * H; j++) {
       unsigned value = next_random() * 7919u;
       memcpy(actual + j, &value, 4);
@@ -455,15 +478,20 @@ static void untextured_triangles(int fade) {
           }
           if (inside) {
             DrawColor color = tint;
-            if (fade) {
+            if (fade || textured) {
               float a = draw_cross(v + 2, v + 1, x + 0.5f, y + 0.5f) / area;
               float b = draw_cross(v + 1, v, x + 0.5f, y + 0.5f) / area;
               float c = draw_cross(v, v + 2, x + 0.5f, y + 0.5f) / area;
-              color = (DrawColor){
-                  0, 0, 0,
-                  (uint8_t)round(a * v[0].tint.a + b * v[2].tint.a + c * v[1].tint.a)};
+              if (textured) {
+                color = draw_sample(&s.state, a * v[0].u + b * v[2].u + c * v[1].u,
+                                    a * v[0].v + b * v[2].v + c * v[1].v);
+              } else {
+                color = (DrawColor){0, 0, 0,
+                                    (uint8_t)round(a * v[0].tint.a + b * v[2].tint.a +
+                                                   c * v[1].tint.a)};
+              }
             }
-            draw_pixel(&s.state, &expected[y * W + x], color, 0);
+            draw_pixel(&s.state, &expected[y * W + x], color, textured);
           }
         }
       }
@@ -471,7 +499,9 @@ static void untextured_triangles(int fade) {
     draw_triangle(&s, v[0], v[1], v[2], NULL);
     assert(!memcmp(expected, actual, sizeof actual));
   }
-  printf("4000 %s triangle comparisons passed\n", fade ? "alpha gradient" : "solid");
+  printf("4000 %s triangle comparisons passed\n", textured ? "point texture"
+                                                  : fade   ? "alpha gradient"
+                                                           : "solid");
 }
 
 static void span_benchmark(int alpha, int width) {
@@ -574,8 +604,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   moving_overlay(0);
-  untextured_triangles(0);
-  untextured_triangles(1);
+  triangle_coverage(0, 0);
+  triangle_coverage(1, 0);
+  triangle_coverage(0, 1);
   if (argc == 2 && !strcmp(argv[1], "--fade")) {
     span_benchmark(-1, 20);
     span_benchmark(-1, 40);

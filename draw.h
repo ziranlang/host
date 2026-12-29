@@ -1159,10 +1159,14 @@ static void draw_line(DrawSurface *s, const DrawVertex *a, const DrawVertex *b) 
   }
 }
 
+static int draw_dimensions(int width, int height) {
+  return width >= 1 && height >= 1 && width <= 16384 && height <= 16384;
+}
+
 /* Take a whole canvas from the program, or make one of a new size. */
 static int draw_canvas(DrawSurface *s, int width, int height, const char *bytes,
                        size_t size) {
-  if (width < 1 || height < 1 || width > 16384 || height > 16384 ||
+  if (!draw_dimensions(width, height) ||
       (bytes && size != (size_t)width * height * 4)) {
     return 0;
   }
@@ -1249,7 +1253,8 @@ static int draw_splits(DrawSurface *s, const char *bytes, size_t size, DrawLoad 
     if (op == DRAW_CLEAR) {
       int32_t w[3];
       memcpy(w, bytes + at + 4, sizeof w);
-      if (!first && (w[1] != width || w[2] != height)) {
+      if (!draw_dimensions(w[1], w[2]) ||
+          (!first && (w[1] != width || w[2] != height))) {
         return 0;
       }
       width = w[1];

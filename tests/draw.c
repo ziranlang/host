@@ -855,6 +855,12 @@ static void uneven_bands(void) {
     assert(draw_bands(&workers, &s, bytes, n * 4));
     assert(!memcmp(s.pixels, ref.pixels, W * H * 4));
     assert(!draw_splits(&s, bytes, n * 4 - 1, &load));
+    /* Reject invalid sizes before using the height to index the load bins. */
+    list[3] = INT32_MAX;
+    DrawLoad invalid = {0};
+    assert(!draw_splits(&s, bytes, n * 4, &invalid));
+    assert(invalid.cost[0] == 0 && s.height == H);
+    list[3] = H;
   }
   draw_bands_free(&workers);
   draw_free(&s);

@@ -93,9 +93,23 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
   s->last_row = s->height / bands;
   int ok = draw_run(s, bytes, size);
   s->last_row = s->height;
+  /* A worker can still be asleep when our rows are done. Take its start
+   * token if it has not claimed this frame. No other thread can then touch
+   * that band. Check all pending bands before blocking on running ones. */
+  unsigned local = 0;
   for (int i = 0; i < b->count; i++) {
-    SDL_SemWait(b->workers[i].done);
-    ok = ok && b->workers[i].result;
+    DrawBand *band = &b->workers[i];
+    if (SDL_SemTryWait(band->start) == 0) {
+      local |= 1u << i;
+      band->result = draw_run(&band->surface, bytes, size);
+    }
+  }
+  for (int i = 0; i < b->count; i++) {
+    DrawBand *band = &b->workers[i];
+    if (!(local & (1u << i))) {
+      SDL_SemWait(band->done);
+    }
+    ok = ok && band->result;
   }
   /* draw_splits excluded GPU commands and resizes. Require an initial clear
    * and an explicit state before any shape, so no incoming pixels or state

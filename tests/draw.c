@@ -300,7 +300,42 @@ static void repeated_frames(void) {
   draw_free(&s);
 }
 
+/* Leave one start token unclaimed, as when its worker is descheduled.
+ * The sentinel completion lets a regressed implementation fail without
+ * hanging the test. No worker has access to this band during the check. */
+static void pending_band(void) {
+  DrawSurface s = {0}, ref = {0};
+  DrawBands pool = {0};
+  pool.count = pool.started = 1;
+  DrawBand *band = &pool.workers[0];
+  band->start = SDL_CreateSemaphore(0);
+  band->done = SDL_CreateSemaphore(1);
+  assert(band->start && band->done);
+  int32_t list[1500] = {DRAW_CLEAR, 0, 37, 23, DRAW_STATE};
+  int n = 5 + DRAW_STATE_WORDS;
+  DrawVertex vertices[4];
+  quad(vertices, 1, 0, 32, 23, 0, 0, 1, 1, (DrawColor){153, 76, 37, 31});
+  for (int i = 0; i < 50; i++) {
+    list[n++] = DRAW_SHAPE | (4 << 8);
+    memcpy(list + n, vertices, sizeof vertices);
+    n += 4 * DRAW_VERTEX_WORDS;
+  }
+  for (int i = 0; i < 16; i++) {
+    list[1] = i;
+    assert(draw_run(&ref, (const char *)list, n * 4));
+    assert(draw_bands(&pool, &s, (const char *)list, n * 4));
+    assert(!memcmp(s.pixels, ref.pixels, 37 * 23 * sizeof(DrawColor)));
+    assert(!SDL_SemValue(band->start) && SDL_SemValue(band->done) == 1);
+  }
+  SDL_DestroySemaphore(band->start);
+  SDL_DestroySemaphore(band->done);
+  free(band->surface.columns);
+  draw_free(&s);
+  draw_free(&ref);
+}
+
 int main(int argc, char **argv) {
+  pending_band();
   texture_regions();
   repeated_frames();
   if (argc == 2 && !strcmp(argv[1], "--bench")) {

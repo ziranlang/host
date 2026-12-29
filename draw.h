@@ -927,12 +927,25 @@ static inline void draw_span(DrawColor *row, const DrawColor *src,
     return;
   }
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
-  if (step && end - begin >= 4) {
+  if (end - begin >= 4 && (step || !white || !opaque)) {
     int32_t rgba;
     memcpy(&rgba, &tint, 4);
     __m128i color = _mm_unpacklo_epi8(_mm_set1_epi32(rgba), _mm_setzero_si128());
-    for (; begin + 4 <= end; begin += 4) {
-      draw_block(row + begin, src + cols[begin].left, step, color, white);
+    if (step) {
+      for (; begin + 4 <= end; begin += 4) {
+        draw_block(row + begin, src + cols[begin].left, step, color, white);
+      }
+    } else {
+      /* Fractional scales and wrapped UVs can repeat or skip texels.
+       * Gather only the four selected samples, then blend as usual. */
+      for (; begin + 4 <= end; begin += 4) {
+        DrawColor sample[4];
+        for (int k = 0; k < 4; k++) {
+          sample[k] = src[cols[begin + k].left];
+        }
+        draw_rgba4(row + begin, _mm_loadu_si128((const __m128i_u *)sample), color,
+                   white);
+      }
     }
   }
 #endif

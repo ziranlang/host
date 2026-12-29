@@ -127,16 +127,16 @@ static void alpha_test(void) {
   }
 }
 
-/* Exercise short spans, both sample strides and unaligned starts. Include
+/* Exercise short spans, linear and scattered samples, and unaligned starts. Include
  * the last texel of the source and compare untouched neighbors as well. */
 static void spans(void) {
   DrawColor src[65] = {0}, dst[37], expected[37];
   DrawColumn cols[37] = {0};
   for (int i = 0; i < 8192; i++) {
-    int step = 1 + i % 2, length = 1 + i / 2 % 33;
-    int start = i / 66 % 4;
+    int step = i % 3, length = 1 + i / 3 % 33;
+    int start = i / 99 % 4;
     DrawColor tint = {next_random(), next_random(), next_random(), next_random()};
-    int plain = i / 264 % 2;
+    int plain = i / 396 % 2;
     if (plain) {
       tint = white;
     }
@@ -144,11 +144,16 @@ static void spans(void) {
       expected[x] = dst[x] =
           (DrawColor){next_random(), next_random(), next_random(), next_random()};
     }
-    for (int j = 0; j < length; j++) {
-      int x = start + j, k = 64 - (length - j - 1) * step;
-      cols[x].left = k;
+    for (int k = 0; k < 65; k++) {
       int a = i % 7 == 0 ? 0 : i % 7 == 1 ? 255 : next_random() % 256;
       src[k] = (DrawColor){next_random(), next_random(), next_random(), a};
+    }
+    for (int j = 0; j < length; j++) {
+      int x = start + j, k = 64 - (length - j - 1) * step;
+      if (!step && j + 1 < length) {
+        k = next_random() % 65;
+      }
+      cols[x].left = k;
       DrawColor c = src[k];
       DrawColor modulated = {(c.r * tint.r + 127) / 255, (c.g * tint.g + 127) / 255,
                              (c.b * tint.b + 127) / 255, (c.a * tint.a + 127) / 255};
@@ -579,8 +584,8 @@ static void strip_coverage(void) {
   printf("4000 strip comparisons passed, %d fast\n", fast);
 }
 
-/* Point-filtered atlas tiles with sloped edges, at half and full scale. */
-static void point_benchmark(int width, int opaque) {
+/* Draw 32-pixel atlas cells at different scales, with or without slopes. */
+static void point_benchmark(int width, int opaque, int sloped) {
   enum { W = 800, H = 160 };
 
   static DrawColor pixels[256 * 256], canvas[W * H];
@@ -588,6 +593,7 @@ static void point_benchmark(int width, int opaque) {
       .width = 256, .height = 256, .pixels = pixels, .opaque = opaque};
   DrawSurface s = {.width = W, .height = H, .last_row = H, .pixels = canvas};
   s.state.texture = &texture;
+  s.state.rgba = 1;
   for (unsigned i = 0; i < 256 * 256; i++) {
     pixels[i] = (DrawColor){i * 7, i >> 5, i >> 8, opaque ? 255 : i * 13u};
   }
@@ -600,6 +606,11 @@ static void point_benchmark(int width, int opaque) {
         DrawVertex v[4];
         quad(v, x + .25f, y, width, width, (x / width % 8) * .125f,
              (y / width % 8) * .125f, .125f, .125f, white);
+        if (!sloped) {
+          DrawPlane plane;
+          assert(draw_plane(&s, v, &plane) && draw_quad(&s, v, &plane));
+          continue;
+        }
         v[2].y -= 2.25f;
         v[3].y += 1.5f;
         draw_triangle(&s, v[0], v[1], v[2], NULL);
@@ -614,8 +625,9 @@ static void point_benchmark(int width, int opaque) {
     hash = 31 * hash + ((unsigned char *)canvas)[i];
   }
   qsort(times, 61, sizeof(double), compare);
-  printf("points width=%d opaque=%d median %.3f ms p90 %.3f ms pixels %08x\n", width,
-         opaque, times[30], times[54], hash);
+  printf("%s width=%d opaque=%d median %.3f ms p90 %.3f ms pixels %08x\n",
+         sloped ? "points" : "rectangle", width, opaque, times[30], times[54], hash);
+  free(s.columns);
 }
 
 static void span_benchmark(int alpha, int width, int strip) {
@@ -721,8 +733,16 @@ static void moving_overlay(int bench) {
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--points")) {
     for (int opaque = 0; opaque <= 1; opaque++) {
-      point_benchmark(16, opaque);
-      point_benchmark(32, opaque);
+      point_benchmark(16, opaque, 1);
+      point_benchmark(32, opaque, 1);
+    }
+    return 0;
+  }
+  if (argc == 2 && !strcmp(argv[1], "--rectangles")) {
+    for (int opaque = 0; opaque <= 1; opaque++) {
+      point_benchmark(20, opaque, 0);
+      point_benchmark(40, opaque, 0);
+      point_benchmark(32, opaque, 0);
     }
     return 0;
   }

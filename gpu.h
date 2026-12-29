@@ -24,7 +24,7 @@ typedef struct {
   EGLContext context;
   EGLSurface surface;
   EGLint major;
-  int failed, open, width, height, samples;
+  int failed, open, width, height, samples, shared;
   GLuint draw, resolve, color, depth, texture;
   DrawColor *pixels;
   GpuItem *programs, *meshes, *textures;
@@ -78,7 +78,7 @@ static void gpu_target_free(Gpu *g) {
   glDeleteFramebuffers(1, &g->resolve);
   glDeleteRenderbuffers(1, &g->color);
   glDeleteRenderbuffers(1, &g->depth);
-  glDeleteRenderbuffers(1, &g->texture);
+  glDeleteTextures(1, &g->texture);
   free(g->pixels);
   g->draw = g->resolve = g->color = g->depth = g->texture = 0;
   g->pixels = NULL;
@@ -288,15 +288,17 @@ static int gpu_target(Gpu *g, int width, int height) {
     return 1;
   }
   gpu_target_free(g);
-  g->pixels = malloc((size_t)width * height * 4);
-  if (!g->pixels) {
-    return 0;
+  if (!g->shared) {
+    g->pixels = malloc((size_t)width * height * 4);
+    if (!g->pixels) {
+      return 0;
+    }
   }
   glGenFramebuffers(1, &g->draw);
   glGenFramebuffers(1, &g->resolve);
   glGenRenderbuffers(1, &g->color);
   glGenRenderbuffers(1, &g->depth);
-  glGenRenderbuffers(1, &g->texture);
+  glGenTextures(1, &g->texture);
   glBindFramebuffer(GL_FRAMEBUFFER, g->draw);
   glBindRenderbuffer(GL_RENDERBUFFER, g->color);
   glRenderbufferStorageMultisample(GL_RENDERBUFFER, g->samples, GL_RGBA8, width,
@@ -310,10 +312,12 @@ static int gpu_target(Gpu *g, int width, int height) {
                             g->depth);
   int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   glBindFramebuffer(GL_FRAMEBUFFER, g->resolve);
-  glBindRenderbuffer(GL_RENDERBUFFER, g->texture);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
-                            g->texture);
+  glBindTexture(GL_TEXTURE_2D, g->texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+               NULL);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                         g->texture, 0);
   ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   if (!ok) {
     gpu_target_free(g);
@@ -325,12 +329,16 @@ static int gpu_target(Gpu *g, int width, int height) {
 }
 
 static int gpu_begin(Gpu *g, const DrawSurface *s) {
-  if (!g->context || !s->pixels || !gpu_target(g, s->width, s->height)) {
+  if ((!g->shared && (!g->context || !s->pixels)) || !s->width ||
+      !gpu_target(g, s->width, s->height)) {
     return 0;
   }
   glBindFramebuffer(GL_FRAMEBUFFER, g->draw);
   glViewport(0, 0, s->width, s->height);
   glDisable(GL_SCISSOR_TEST);
+  glFrontFace(GL_CCW);
+  glBlendEquation(GL_FUNC_ADD);
+  glBindSampler(0, 0);
   glEnable(GL_DEPTH_TEST);
   glDepthFunc(GL_LEQUAL);
   glDepthMask(GL_TRUE);
@@ -354,6 +362,9 @@ static int gpu_end(Gpu *g, DrawSurface *s) {
   glBindFramebuffer(GL_READ_FRAMEBUFFER, g->draw);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g->resolve);
   glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  if (g->shared) {
+    return glGetError() == GL_NO_ERROR;
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, g->resolve);
   glPixelStorei(GL_PACK_ALIGNMENT, 4);
   glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, g->pixels);
@@ -433,17 +444,26 @@ static int gpu_texture(Gpu *g, const DrawSurface *s, int id, int filter, int wra
     while (t && t->id != id) {
       t = t->next;
     }
-    item = t ? gpu_add(&g->textures, id) : NULL;
-    if (!item) {
-      return 0;
+    if (g->shared) {
+      if (!t || !t->gpu_name) {
+        return 0;
+      }
+      glBindTexture(GL_TEXTURE_2D, t->gpu_name);
+    } else {
+      item = t ? gpu_add(&g->textures, id) : NULL;
+      if (!item) {
+        return 0;
+      }
+      glGenTextures(1, &item->name);
+      glBindTexture(GL_TEXTURE_2D, item->name);
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA,
+                   GL_UNSIGNED_BYTE, t->pixels);
     }
-    glGenTextures(1, &item->name);
-    glBindTexture(GL_TEXTURE_2D, item->name);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, t->pixels);
   }
-  glBindTexture(GL_TEXTURE_2D, item->name);
+  if (item) {
+    glBindTexture(GL_TEXTURE_2D, item->name);
+  }
   GLint sampling = filter ? GL_LINEAR : GL_NEAREST;
   GLint edge = wrap == 0   ? GL_REPEAT
                : wrap == 2 ? GL_MIRRORED_REPEAT
@@ -492,7 +512,8 @@ static int gpu_command(void *state, DrawSurface *s, int command, const int32_t *
   case GPU_DRAW:
     return count == 7 && gpu_draw(g, s, w);
   case GPU_UNIFORM: {
-    if (!g->context || count < 6 || w[3] < 1 || w[3] > 32 || w[2] < 1 || w[2] > 1024 ||
+    if ((!g->context && !g->shared) || count < 6 || w[3] < 1 || w[3] > 32 ||
+        w[3] > count - 5 || w[2] < 1 || w[2] > 1024 ||
         ((const char *)(w + 4))[w[3] * 4 - 1]) {
       return 0;
     }

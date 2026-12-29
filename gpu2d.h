@@ -16,6 +16,7 @@ typedef struct {
 
 typedef struct {
   SDL_GLContext context;
+  Gpu mesh;
   GLuint program, vao, buffer, canvas, target, samplers[2][3];
   GLint viewport, max_texture;
   Gl2dVertex *vertices;
@@ -65,6 +66,10 @@ static int gl2d_init(Gl2d *g) {
   GLint units[GL2D_SLOTS] = {0, 1, 2, 3, 4, 5, 6, 7};
   glUniform1iv(glGetUniformLocation(g->program, "atlas[0]"), GL2D_SLOTS, units);
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &g->max_texture);
+  g->mesh.shared = 1;
+  GLint samples = 0;
+  glGetIntegerv(GL_MAX_SAMPLES, &samples);
+  g->mesh.samples = samples < GPU_SAMPLES ? samples : GPU_SAMPLES;
   glGenFramebuffers(1, &g->target);
   glGenTextures(1, &g->canvas);
   glGenVertexArrays(1, &g->vao);
@@ -123,6 +128,7 @@ static void gl2d_close(Gl2d *g) {
   if (g->context) {
     SDL_GL_DeleteContext(g->context);
   }
+  gpu_free(&g->mesh);
   free(g->vertices);
   *g = (Gl2d){0};
 }
@@ -179,6 +185,7 @@ static int gl2d_canvas(Gl2d *g, DrawSurface *s, int width, int height) {
   glBindTexture(GL_TEXTURE_2D, g->canvas);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                NULL);
+  glBindTexture(GL_TEXTURE_2D, 0);
   glBindFramebuffer(GL_FRAMEBUFFER, g->target);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g->canvas,
                          0);
@@ -189,6 +196,7 @@ static int gl2d_canvas(Gl2d *g, DrawSurface *s, int width, int height) {
   s->width = width;
   s->height = height;
   glViewport(0, 0, width, height);
+  glUseProgram(g->program);
   glUniform2f(g->viewport, width, height);
   return 1;
 }
@@ -248,6 +256,9 @@ static void gl2d_flush(Gl2d *g, DrawSurface *s) {
     glBindTexture(GL_TEXTURE_2D, g->textures[i]);
     glBindSampler(i, g->filters[i]);
   }
+  glUseProgram(g->program);
+  glBindVertexArray(g->vao);
+  glBindBuffer(GL_ARRAY_BUFFER, g->buffer);
   glBufferData(GL_ARRAY_BUFFER, g->count * sizeof(Gl2dVertex), g->vertices,
                GL_STREAM_DRAW);
   glDrawArrays(g->primitive, 0, g->count);
@@ -304,6 +315,27 @@ static void gl2d_shape(Gl2d *g, DrawSurface *s, const DrawVertex *v, int count) 
   }
 }
 
+/* Resolve multisampled geometry into a texture in the window context. The
+ * mesh pass uses bottom-left coordinates and premultiplied colors. */
+static void gl2d_composite(Gl2d *g, DrawSurface *s) {
+  glBindFramebuffer(GL_FRAMEBUFFER, g->target);
+  glDisable(GL_DEPTH_TEST);
+  glFrontFace(GL_CW);
+  glEnable(GL_CULL_FACE);
+  DrawState saved = s->state;
+  DrawTexture layer = {
+      .width = s->width, .height = s->height, .gpu_name = g->mesh.texture};
+  s->state = (DrawState){.texture = &layer, .blend = 5, .wrap = 1, .flipped = 1};
+  DrawColor white = {255, 255, 255, 255};
+  DrawVertex quad[] = {{0, 0, 0, 0, white},
+                       {0, s->height, 0, 1, white},
+                       {s->width, s->height, 1, 1, white},
+                       {s->width, 0, 1, 0, white}};
+  gl2d_shape(g, s, quad, 4);
+  gl2d_flush(g, s);
+  s->state = saved;
+}
+
 static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size) {
   if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
     return 1;
@@ -319,11 +351,33 @@ static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size
     memcpy(&head, bytes + at, 4);
     at += 4;
     int count = head >> 8, op = head & 255;
-    size_t length = draw_payload_words(head) * 4;
+    size_t length = op >= DRAW_GPU ? (size_t)count * 4 : draw_payload_words(head) * 4;
     if (length > size - at) {
       return 0;
     }
-    if (op == DRAW_CLEAR) {
+    if (op >= DRAW_GPU) {
+      gl2d_flush(g, s);
+      cache = 0;
+      if ((op == GPU_BEGIN && g->mesh.open) ||
+          ((op == GPU_BEGIN || op == GPU_END) && count)) {
+        return 0;
+      }
+      int32_t *words = malloc(length + 4);
+      if (!words) {
+        return 0;
+      }
+      memcpy(words, bytes + at, length);
+      int ok = gpu_command(&g->mesh, s, op, words, count);
+      free(words);
+      if (!ok) {
+        return 0;
+      }
+      if (op == GPU_END) {
+        gl2d_composite(g, s);
+      }
+    } else if (g->mesh.open) {
+      return 0;
+    } else if (op == DRAW_CLEAR) {
       gl2d_flush(g, s);
       int32_t words[3];
       memcpy(words, bytes + at, sizeof words);
@@ -375,7 +429,7 @@ static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size
 }
 
 static int gl2d_show(Gl2d *g, DrawSurface *s, SDL_Window *window) {
-  if (!s->width) {
+  if (!s->width || g->mesh.open) {
     return 0;
   }
   int w, h;

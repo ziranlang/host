@@ -119,33 +119,36 @@ static const char *request_bytes(ZxRuntime *r, ZxValue data, size_t *size) {
 /* Programs and meshes for 3D passes. Every call answers void without a GPU. */
 static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
                            ZxValue data) {
-  SDL_SysWMinfo wm;
-  SDL_VERSION(&wm.version);
-  if (!SDL_GetWindowWMInfo(h->window, &wm) || wm.subsystem != SDL_SYSWM_X11 ||
-      !gpu_start(&h->gpu, (EGLNativeDisplayType)wm.info.x11.display)) {
-    return zx_void();
+  Gpu *gpu = h->gl.context ? &h->gl.mesh : &h->gpu;
+  if (!gpu->shared) {
+    SDL_SysWMinfo wm;
+    SDL_VERSION(&wm.version);
+    if (!SDL_GetWindowWMInfo(h->window, &wm) || wm.subsystem != SDL_SYSWM_X11 ||
+        !gpu_start(&h->gpu, (EGLNativeDisplayType)wm.info.x11.display)) {
+      return zx_void();
+    }
+    h->draw.gpu = gpu_command;
+    h->draw.gpu_state = &h->gpu;
   }
-  h->draw.gpu = gpu_command;
-  h->draw.gpu_state = &h->gpu;
   size_t size;
   const char *bytes = request_bytes(r, data, &size);
   if (!strcmp(op, "gpuProgram")) {
     if (!bytes) {
-      gpu_program_drop(&h->gpu, x);
+      gpu_program_drop(gpu, x);
       return zx_boolean(1);
     }
     char log[1024] = "invalid program";
-    return gpu_program(&h->gpu, x, bytes, size, log, sizeof log) ? zx_boolean(1)
-                                                                 : zx_utf8(r, log);
+    return gpu_program(gpu, x, bytes, size, log, sizeof log) ? zx_boolean(1)
+                                                             : zx_utf8(r, log);
   }
   if (!strcmp(op, "gpuMesh")) {
     if (!bytes) {
-      gpu_mesh_drop(&h->gpu, x);
+      gpu_mesh_drop(gpu, x);
       return zx_boolean(1);
     }
-    return zx_boolean(gpu_mesh(&h->gpu, x, bytes, size));
+    return zx_boolean(gpu_mesh(gpu, x, bytes, size));
   }
-  GpuItem *program = gpu_find(h->gpu.programs, x);
+  GpuItem *program = gpu_find(gpu->programs, x);
   if (!strcmp(op, "gpuName") && program && bytes) {
     return zx_boolean(glGetUniformLocation(program->name, bytes) >= 0);
   }
@@ -774,7 +777,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     }
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
   } else if (!strncmp(op, "gpu", 3)) {
-    return h->gl.context ? zx_void() : gpu_request(r, h, op, x, data);
+    return gpu_request(r, h, op, x, data);
   } else if (!strncmp(op, "draw", 4)) {
     return draw_request(r, h, op, x, y, data);
   } else if (!strcmp(op, "icons")) {

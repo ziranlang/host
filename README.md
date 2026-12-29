@@ -248,13 +248,13 @@ Use `drawTexture`, `drawTextureRegion` and `drawRun` with the same packed
 2D lists as the software window. Each frame starts with a clear and sets
 state before drawing. The provider batches up to eight textures, retains
 an RGBA8 framebuffer across swaps, and reads pixels only on an explicit
-`drawPixels` or `pixel` request. It does not accept local canvas submission
-or 3D mesh passes. `close` releases the context and all GL objects.
+`drawPixels` or `pixel` request. Local canvas submissions are rejected.
+GLSL meshes share the window context. The renderer resolves multisampled
+geometry to a texture and composites it in draw order on the GPU. `close` releases the context and all GL objects.
 
 The renderer uses the existing BSD-3-Clause host command parser and shader
-compiler, SDL2 window API and OpenGL ES 3.0 shaders. The mesh renderer uses
-an offscreen readback and cannot present an ordered 2D list directly. Both
-paths use the existing EGL and GLES dependencies. `tests/gpu2d.c` exercises
+compiler, SDL2 window API and OpenGL ES 3.0 shaders. The software window still
+reads its mesh pass back to compose it on the CPU. Both paths use the existing EGL and GLES dependencies. `tests/gpu2d.c` exercises
 the window and `--device` runs the same checks on a physical EGL device.
 
 ## Software window service

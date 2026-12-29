@@ -105,9 +105,38 @@ static void check(Gl2d *g, SDL_Window *window) {
   DrawColor sample;
   glReadPixels(2, 3, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &sample);
   assert(sample.r == 128 && !sample.g && !sample.b && sample.a == 64);
+  /* Mix a split mesh pass and a sprite in one canvas. An asymmetric
+   * triangle catches a flipped resolve. Transparent corners keep the red. */
+  const char source[] =
+      "in vec3 vertexPosition; void main(){gl_Position=vec4(vertexPosition,1.0); }\n\0"
+      "out vec4 color; void main(){color=vec4(0,1,0,1); }\n";
+  char log[512] = {0};
+  assert(gpu_program(&g->mesh, 1, source, sizeof source - 1, log, sizeof log));
+
+  struct {
+    int head[3];
+    float pos[9];
+  } mesh = {{3, 0, 1}, {-1, 1, 0, -1, -1, 0, 1, 1, 0}};
+
+  assert(gpu_mesh(&g->mesh, 1, (char *)&mesh, sizeof mesh));
+  int pass[] = {GPU_BEGIN, GPU_DRAW | (7 << 8), 1, 1, 0, 0, 0, 1, 1, GPU_END};
+  assert(gl2d_commands(g, &s, (char *)pass, sizeof pass - 4));
+  assert(g->mesh.open && !g->mesh.pixels);
+  list[0] = GPU_END;
+  n = 1 + append_quad(list + 1, 0, 0, 0, 3, 3, white, 0);
+  assert(gl2d_commands(g, &s, (char *)list, n * 4));
+  assert(!g->mesh.open && !s.frame_size);
+  DrawColor output[48 * 24];
+  glReadPixels(0, 0, 48, 24, GL_RGBA, GL_UNSIGNED_BYTE, output);
+  assert(output[48 + 1].r == 255 && output[48 + 1].g == 255);
+  assert(output[5 * 48 + 14].g == 255 && output[5 * 48 + 14].r == 0);
+  assert(output[15 * 48 + 22].r == 128 && output[15 * 48 + 22].g == 0);
+  int invalid[] = {GPU_UNIFORM | (6 << 8), 1, 0, 1, 32, 0, 0};
+  assert(!gl2d_commands(g, &s, (char *)invalid, sizeof invalid));
   draw_free(&s);
   draw_free(&cpu);
-  puts("GPU 2D: multi-texture batches, order, clip, reuse, patches, resize, alpha and "
+  puts("GPU 2D: multi-texture batches, order, clip, reuse, patches, resize, alpha, 3D "
+       "composite and "
        "invalid lists passed");
 }
 

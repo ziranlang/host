@@ -500,10 +500,77 @@ static inline void draw_cut(const DrawVertex *a, const DrawVertex *b, float py,
   }
 }
 
-static void draw_solid(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
-                       const DrawVertex *c, int x0, int x1, int y0, int y1) {
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+#include <emmintrin.h>
+
+/* Modulation rounds to the nearest byte before blending. */
+static inline __m128i draw_modulate(__m128i c, __m128i tint) {
+  __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, tint), _mm_set1_epi16(128));
+  return _mm_mulhi_epu16(q, _mm_set1_epi16(257));
+}
+
+static inline __m128 draw_weights(const DrawVertex *a, const DrawVertex *b, __m128 px,
+                                  float py, float area) {
+  __m128 left = _mm_set1_ps((b->x - a->x) * (py - a->y));
+  __m128 right =
+      _mm_mul_ps(_mm_set1_ps(b->y - a->y), _mm_sub_ps(px, _mm_set1_ps(a->x)));
+  return _mm_div_ps(_mm_sub_ps(left, right), _mm_set1_ps(area));
+}
+
+static inline __m128i draw_fade_pair(__m128i dst, __m128i alpha) {
+  __m128i weight = _mm_sub_epi16(_mm_set1_epi16(255), alpha);
+  __m128i src = _mm_and_si128(alpha, _mm_set_epi16(-1, 0, 0, 0, -1, 0, 0, 0));
+  return _mm_add_epi16(draw_modulate(dst, weight), draw_modulate(src, alpha));
+}
+#endif
+
+/* A black gradient only needs the alpha interpolation. Keep the three
+ * divisions and sum in the same order as the general triangle path. */
+static void draw_fade(DrawColor *row, int left, int right, float py, float area,
+                      const DrawVertex *a, const DrawVertex *b, const DrawVertex *c) {
+  int x = left;
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+  for (; x + 4 <= right; x += 4) {
+    __m128 px = _mm_add_ps(_mm_set1_ps(x), _mm_setr_ps(.5f, 1.5f, 2.5f, 3.5f));
+    __m128 u = _mm_mul_ps(draw_weights(b, c, px, py, area), _mm_set1_ps(a->tint.a));
+    __m128 v = _mm_mul_ps(draw_weights(c, a, px, py, area), _mm_set1_ps(b->tint.a));
+    __m128 w = _mm_mul_ps(draw_weights(a, b, px, py, area), _mm_set1_ps(c->tint.a));
+    __m128 value = _mm_add_ps(_mm_add_ps(u, v), w);
+    /* For nonnegative values, truncate twice the value to keep the half
+     * bit, then round in integers. Adding 0.5f could round up too early. */
+    __m128i twice = _mm_cvttps_epi32(_mm_add_ps(value, value));
+    __m128i alpha = _mm_srli_epi32(_mm_add_epi32(twice, _mm_set1_epi32(1)), 1);
+    alpha = _mm_and_si128(alpha, _mm_set1_epi32(255));
+    alpha = _mm_or_si128(alpha, _mm_slli_epi32(alpha, 16));
+    __m128i dst = _mm_loadu_si128((const __m128i_u *)(row + x));
+    __m128i zero = _mm_setzero_si128();
+    __m128i lo =
+        draw_fade_pair(_mm_unpacklo_epi8(dst, zero), _mm_unpacklo_epi32(alpha, alpha));
+    __m128i hi =
+        draw_fade_pair(_mm_unpackhi_epi8(dst, zero), _mm_unpackhi_epi32(alpha, alpha));
+    _mm_storeu_si128((__m128i_u *)(row + x), _mm_packus_epi16(lo, hi));
+  }
+#endif
+  for (; x < right; x++) {
+    float px = x + 0.5f;
+    float u = draw_cross(b, c, px, py) / area;
+    float v = draw_cross(c, a, px, py) / area;
+    float w = draw_cross(a, b, px, py) / area;
+    float value = u * a->tint.a + v * b->tint.a + w * c->tint.a;
+    int alpha = (uint8_t)(int)((double)value + 0.5);
+    int inv = 255 - alpha;
+    DrawColor d = row[x];
+    row[x] = (DrawColor){(d.r * inv + 127) / 255, (d.g * inv + 127) / 255,
+                         (d.b * inv + 127) / 255,
+                         (alpha * alpha + 127) / 255 + (d.a * inv + 127) / 255};
+  }
+}
+
+static void draw_spans(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
+                       const DrawVertex *c, int x0, int x1, int y0, int y1,
+                       float fade_area) {
   DrawColor color = a->tint;
-  if (!color.a) {
+  if (!color.a && !fade_area) {
     return;
   }
   if (s->state.clipping) {
@@ -536,7 +603,9 @@ static void draw_solid(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
     draw_cut(b, c, y + 0.5f, &left, &right);
     draw_cut(c, a, y + 0.5f, &left, &right);
     DrawColor *row = s->pixels + (size_t)y * s->width;
-    if (color.a == 255) {
+    if (fade_area) {
+      draw_fade(row, left, right, y + 0.5f, fade_area, a, b, c);
+    } else if (color.a == 255) {
       for (int x = left; x < right; x++) {
         row[x] = color;
       }
@@ -572,9 +641,12 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   int eu = draw_edge(&b, &c), ev = draw_edge(&c, &a), ew = draw_edge(&a, &b);
   int near = fabsf(a.x) < 1e5f && fabsf(a.y) < 1e5f && fabsf(b.x) < 1e5f &&
              fabsf(b.y) < 1e5f && fabsf(c.x) < 1e5f && fabsf(c.y) < 1e5f;
-  if (near && solid && !state->texture && !state->blend && x1 - x0 >= 12) {
-    draw_solid(s, &a, &b, &c, x0, x1, y0, y1);
-    return;
+  if (near && !state->texture && !state->blend && x1 - x0 >= 12) {
+    if (solid || !(a.tint.r | a.tint.g | a.tint.b | b.tint.r | b.tint.g | b.tint.b |
+                   c.tint.r | c.tint.g | c.tint.b)) {
+      draw_spans(s, &a, &b, &c, x0, x1, y0, y1, solid ? 0 : area);
+      return;
+    }
   }
   int weights = !solid || (state->texture && !plane);
   for (int y = y0; y < y1; y++) {
@@ -635,19 +707,11 @@ static int draw_shared(const DrawVertex *v, int x, int y) {
 }
 
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
-#include <emmintrin.h>
-
 /* Apply the same fixed-point blend as draw_scaled to two RGBA pixels. */
 static inline __m128i draw_products(__m128i c, __m128i weight) {
   __m128i q = _mm_mullo_epi16(c, weight);
   q = _mm_add_epi16(q, _mm_srli_epi16(q, 8));
   return _mm_srli_epi16(_mm_add_epi16(q, _mm_set1_epi16(128)), 8);
-}
-
-/* Modulation rounds to the nearest byte before blending. */
-static inline __m128i draw_modulate(__m128i c, __m128i tint) {
-  __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, tint), _mm_set1_epi16(128));
-  return _mm_mulhi_epu16(q, _mm_set1_epi16(257));
 }
 
 static inline __m128i draw_pair(__m128i src, __m128i dst) {

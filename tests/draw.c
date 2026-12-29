@@ -408,7 +408,7 @@ static void pending_band(void) {
 
 /* Reference coverage tests every pixel independently, including centers on
  * shared edges. Compare fractional clips, both windings and partial bands. */
-static void solid_triangles(void) {
+static void untextured_triangles(int fade) {
   enum { W = 83, H = 41 };
 
   DrawColor expected[W * H], actual[W * H];
@@ -420,6 +420,11 @@ static void solid_triangles(void) {
     for (int j = 0; j < 3; j++) {
       v[j] = (DrawVertex){(int)(next_random() % 490) * 0.25f - 20,
                           (int)(next_random() % 260) * 0.25f - 12, 0, 0, tint};
+    }
+    if (fade) {
+      for (int j = 0; j < 3; j++) {
+        v[j].tint = (DrawColor){0, 0, 0, i % 3 && j < 2 ? j * 255u : next_random()};
+      }
     }
     if (i % 4 == 0) {
       v[1].x = v[0].x;
@@ -438,7 +443,8 @@ static void solid_triangles(void) {
       memcpy(actual + j, &value, 4);
     }
     memcpy(expected, actual, sizeof actual);
-    if (draw_cross(v, v + 1, v[2].x, v[2].y) <= -0.000001f) {
+    float area = -draw_cross(v, v + 1, v[2].x, v[2].y);
+    if (area >= 0.000001f) {
       for (int y = s.first_row; y < s.last_row; y++) {
         for (int x = 0; x < W; x++) {
           int inside = draw_inside(&s.state, x, y);
@@ -448,7 +454,16 @@ static void solid_triangles(void) {
             inside = side > 0 || (side == 0 && draw_edge(a, b));
           }
           if (inside) {
-            draw_pixel(&s.state, &expected[y * W + x], tint, 0);
+            DrawColor color = tint;
+            if (fade) {
+              float a = draw_cross(v + 2, v + 1, x + 0.5f, y + 0.5f) / area;
+              float b = draw_cross(v + 1, v, x + 0.5f, y + 0.5f) / area;
+              float c = draw_cross(v, v + 2, x + 0.5f, y + 0.5f) / area;
+              color = (DrawColor){
+                  0, 0, 0,
+                  (uint8_t)round(a * v[0].tint.a + b * v[2].tint.a + c * v[1].tint.a)};
+            }
+            draw_pixel(&s.state, &expected[y * W + x], color, 0);
           }
         }
       }
@@ -456,10 +471,10 @@ static void solid_triangles(void) {
     draw_triangle(&s, v[0], v[1], v[2], NULL);
     assert(!memcmp(expected, actual, sizeof actual));
   }
-  puts("4000 solid triangle comparisons passed");
+  printf("4000 %s triangle comparisons passed\n", fade ? "alpha gradient" : "solid");
 }
 
-static void solid_benchmark(int alpha, int width) {
+static void span_benchmark(int alpha, int width) {
   DrawSurface s = {0};
   assert(draw_canvas(&s, 1024, 742, NULL, 0));
   memset(s.pixels, 173, 1024 * 742 * 4);
@@ -469,6 +484,12 @@ static void solid_benchmark(int alpha, int width) {
     for (int x = 0; x < 1024; x += width) {
       DrawVertex v[4];
       quad(v, x + 0.25f, 0, width, 742, 0, 0, 0, 0, (DrawColor){20, 35, i, alpha});
+      if (alpha < 0) {
+        v[0].tint = (DrawColor){0, 0, 0, 0};
+        v[1].tint = (DrawColor){0, 0, 0, 224};
+        v[2].tint = (DrawColor){0, 0, 0, 255};
+        v[3].tint = (DrawColor){0, 0, 0, 39};
+      }
       v[2].y -= 7.25f;
       v[3].y += 3.5f;
       draw_triangle(&s, v[0], v[1], v[2], NULL);
@@ -479,8 +500,8 @@ static void solid_benchmark(int alpha, int width) {
     assert(s.pixels[1024 * 371].a > 0);
   }
   qsort(times, 31, sizeof(double), compare);
-  printf("solid alpha=%d width=%d median %.3f ms p90 %.3f ms\n", alpha, width,
-         times[15], times[27]);
+  printf("%s alpha=%d width=%d median %.3f ms p90 %.3f ms\n",
+         alpha < 0 ? "gradient" : "solid", alpha, width, times[15], times[27]);
   draw_free(&s);
 }
 
@@ -553,11 +574,17 @@ int main(int argc, char **argv) {
     return 0;
   }
   moving_overlay(0);
-  solid_triangles();
+  untextured_triangles(0);
+  untextured_triangles(1);
+  if (argc == 2 && !strcmp(argv[1], "--fade")) {
+    span_benchmark(-1, 20);
+    span_benchmark(-1, 40);
+    return 0;
+  }
   if (argc == 2 && !strcmp(argv[1], "--solid")) {
-    solid_benchmark(255, 20);
-    solid_benchmark(255, 40);
-    solid_benchmark(188, 256);
+    span_benchmark(255, 20);
+    span_benchmark(255, 40);
+    span_benchmark(188, 256);
     return 0;
   }
   spans();

@@ -51,7 +51,8 @@ The C host provider reads Linux and Android identifiers with system APIs.
 and its message on failure. Request 0 returns the process, parent and thread
 IDs. Requests 1 and 2 return real, effective and saved user and group IDs.
 Requests 3 and 4 take a PID and read the process group or session. Request 5
-reads the supplementary groups. No operation changes identity or permissions.
+reads the supplementary groups. Request 6 calls `setsid()` for the
+calling process and returns its new session ID. Credentials stay unchanged.
 The provider uses system calls directly and bundles no upstream implementation.
 
 ## System and process data
@@ -113,8 +114,11 @@ uses `O_NOCTTY` and closes them on exec. Operations 4 through 7 read and write
 the Linux kernel termios and window size layouts. Operations 8 through 13
 drain, control flow, flush, send a break or query the foreground group or
 session. Operations 14 through 16 read bytes, write bytes or change the
-status flags. Only the last image alias closes a handle. Disposal releases
-any endpoints left open. These calls cannot address the launching terminal.
+status flags. Operation 17 requests a controlling terminal on a private
+slave with `TIOCSCTTY`. The provider rejects masters and nonzero arguments
+to prevent forced takeover. Only the last image alias closes a handle.
+Disposal releases any endpoints left open. These calls cannot address the
+launching terminal.
 
 ## C providers
 

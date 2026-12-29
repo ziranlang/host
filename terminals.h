@@ -6,8 +6,8 @@
 #include <termios.h>
 
 /* Only a private master or its peer may cross this boundary. The C adapter
- * never supplies an OS descriptor or a host path. All descriptors are kept
- * out of controlling-terminal acquisition and closed on host exec. */
+ * never supplies an OS descriptor or a host path. Opening never acquires a
+ * controlling terminal. Only an explicit request on a private slave can. */
 typedef struct {
   int fd, master;
   char peer[64];
@@ -151,7 +151,7 @@ static ZxValue host_terminal(ZxRuntime *r, ZxValue self, const ZxValue *args,
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
   double kind = argument_number(args, n, 0, "host.terminal");
   double value = argument_number(args, n, 2, "host.terminal");
-  if (!(kind >= 0 && kind <= 16 && floor(kind) == kind && value >= INT_MIN &&
+  if (!(kind >= 0 && kind <= 17 && floor(kind) == kind && value >= INT_MIN &&
         value <= INT_MAX && floor(value) == value)) {
     errno = EINVAL;
     return failure(r);
@@ -198,6 +198,13 @@ static ZxValue host_terminal(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return terminal_io(r, fd, op, option, args, n);
   case 16:
     return terminal_reply(r, fcntl(fd, F_SETFL, option & (O_NONBLOCK | O_APPEND)));
+  case 17:
+    /* Never let even a privileged runner steal another session's terminal. */
+    if (port->master || option != 0) {
+      errno = EPERM;
+      return failure(r);
+    }
+    return terminal_reply(r, ioctl(fd, TIOCSCTTY, 0));
   }
   errno = EINVAL;
 #else

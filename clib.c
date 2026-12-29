@@ -556,6 +556,13 @@ static ZxValue host_identity(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     values[1] = zx_number(id);
     return zx_array(r, values, 2);
+  } else if (kind == 6) {
+    pid_t session = setsid();
+    if (session < 0) {
+      return failure(r);
+    }
+    values[1] = zx_number(session);
+    return zx_array(r, values, 2);
   } else if (kind == 5) {
     int count = getgroups(0, NULL);
     if (count < 0) {

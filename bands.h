@@ -153,6 +153,33 @@ static int draw_overlay(DrawSurface *s, const char *bytes, size_t size) {
   return 1;
 }
 
+/* Split by estimated work, keeping a uniform cost for the canvas itself.
+ * Bound the adjustment to half a band on either side of an even split. */
+static void draw_boundaries(const DrawSurface *s, const DrawLoad *load, int bands,
+                            int *rows) {
+  double background = (double)s->width * s->height / DRAW_BINS;
+  double total = background * DRAW_BINS;
+  for (int i = 0; i < DRAW_BINS; i++) {
+    total += load->cost[i];
+  }
+  rows[0] = 0;
+  rows[bands] = s->height;
+  int bin = 0;
+  double before = 0;
+  for (int i = 1; i < bands; i++) {
+    double target = total * i / bands;
+    while (bin < DRAW_BINS - 1 && before + background + load->cost[bin] < target) {
+      before += background + load->cost[bin++];
+    }
+    double part = (target - before) / (background + load->cost[bin]);
+    int row = (int)((bin + part) * s->height / DRAW_BINS);
+    int even = s->height * i / bands, shift = s->height / (2 * bands);
+    rows[i] = row < even - shift   ? even - shift
+              : row > even + shift ? even + shift
+                                   : row;
+  }
+}
+
 static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t size) {
   /* The canvas is still presented by the window on a hit. No hash collisions
    * or borrowed command buffers: compare the complete list, byte for byte. */
@@ -173,10 +200,12 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     }
     return ok;
   }
-  if (!b->count || size < 4096 || !draw_splits(s, bytes, size)) {
+  DrawLoad load = {0};
+  if (!b->count || size < 4096 || !draw_splits(s, bytes, size, &load)) {
     return draw_run(s, bytes, size);
   }
-  int bands = b->count + 1;
+  int bands = b->count + 1, rows[DRAW_BANDS + 1];
+  draw_boundaries(s, &load, bands, rows);
   for (int i = 0; i < b->count; i++) {
     DrawBand *band = &b->workers[i];
     DrawColumn *columns = band->surface.columns;
@@ -184,13 +213,13 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     band->surface = *s;
     band->surface.columns = columns;
     band->surface.column_count = column_count;
-    band->surface.first_row = s->height * (i + 1) / bands;
-    band->surface.last_row = s->height * (i + 2) / bands;
+    band->surface.first_row = rows[i + 1];
+    band->surface.last_row = rows[i + 2];
     band->bytes = bytes;
     band->size = size;
     SDL_SemPost(band->start);
   }
-  s->last_row = s->height / bands;
+  s->last_row = rows[1];
   int ok = draw_run(s, bytes, size);
   s->last_row = s->height;
   /* A worker can still be asleep when our rows are done. Take its start

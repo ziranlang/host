@@ -1204,9 +1204,37 @@ static int draw_state(DrawSurface *s, const char *at) {
   return !w[0] || n.texture;
 }
 
+/* Estimate where small quads cluster while walking the command headers.
+ * Only scheduling depends on this approximation. Tall layers and clears
+ * are accounted for by the uniform background cost in draw_boundaries. */
+enum { DRAW_BINS = 32 };
+
+typedef struct {
+  double cost[DRAW_BINS];
+} DrawLoad;
+
+static inline void draw_charge(DrawLoad *load, const char *at, int height,
+                               int textured) {
+  DrawVertex v[4];
+  memcpy(v, at, sizeof v);
+  float mid = (v[0].y + v[2].y) * .5f;
+  float h = fabsf(v[2].y - v[0].y), w = fabsf(v[2].x - v[0].x);
+  if (!(mid >= 0 && mid < height && h * 8 < height && w < 16384)) {
+    return;
+  }
+  int bin = (int)mid * DRAW_BINS / height;
+  /* Sloped texture spans interpolate both coordinates per sample.
+   * Upright sprites can instead use precomputed columns and row copies. */
+  int slope =
+      (v[0].y != v[3].y || v[1].y != v[2].y) && (v[0].y != v[1].y || v[2].y != v[3].y);
+  /* Include a small allowance for column and scanline setup. */
+  load->cost[bin] += (w + 12) * (h + 4) * (textured && slope ? 4 : 1);
+}
+
 /* A list can be split into bands when it has one canvas size and no GPU pass.
  * Give the canvas that size and return 1. */
-static int draw_splits(DrawSurface *s, const char *bytes, size_t size) {
+static int draw_splits(DrawSurface *s, const char *bytes, size_t size, DrawLoad *load) {
+  int texture = s->state.texture != NULL;
   int width = s->width, height = s->height, first = 1;
   for (size_t at = 0; size - at >= 4;) {
     uint32_t head;
@@ -1226,6 +1254,10 @@ static int draw_splits(DrawSurface *s, const char *bytes, size_t size) {
       }
       width = w[1];
       height = w[2];
+    } else if (op == DRAW_STATE) {
+      memcpy(&texture, bytes + at + 4, sizeof texture);
+    } else if (head == (DRAW_SHAPE | (4 << 8)) && height >= DRAW_BINS) {
+      draw_charge(load, bytes + at + 4, height, texture);
     }
     first = 0;
     at += 4 + words * 4;

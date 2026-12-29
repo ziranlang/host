@@ -812,6 +812,55 @@ static void overlay_columns(void) {
   draw_free(&s);
 }
 
+/* Concentrate a layer of sloped tiles first above and then below the
+ * midpoint. The partitions must move without changing any output pixels. */
+static void uneven_bands(void) {
+  enum { W = 317, H = 243 };
+
+  DrawSurface s = {0}, ref = {0};
+  DrawBands workers = {0};
+  upload(&s, 1, 2);
+  assert(draw_texture(&ref, 1, 32, (const char *)s.textures->pixels, 32 * 32 * 4));
+  int32_t list[6000] = {DRAW_CLEAR, 0, W, H, DRAW_STATE, 1};
+  for (int bottom = 0; bottom < 2; bottom++) {
+    int n = 5 + DRAW_STATE_WORDS;
+    for (int i = 0; i < 240; i++) {
+      DrawVertex v[4];
+      int y = (i / 20) * 9 + (bottom ? H - 117 : 0);
+      quad(v, (i % 20) * 16 - .25f, y, 16, 16, 0, 0, 1, 1, white);
+      v[2].y += 2.5f;
+      v[3].y += 1.25f;
+      list[n++] = DRAW_SHAPE | (4 << 8);
+      memcpy(list + n, v, sizeof v);
+      n += 4 * DRAW_VERTEX_WORDS;
+    }
+    const char *bytes = (const char *)list;
+    DrawLoad load = {0};
+    assert(draw_splits(&s, bytes, n * 4, &load));
+    assert(draw_run(&ref, bytes, n * 4));
+    for (int bands = 2; bands <= DRAW_BANDS; bands++) {
+      int rows[DRAW_BANDS + 1];
+      draw_boundaries(&s, &load, bands, rows);
+      assert(rows[0] == 0 && rows[bands] == H);
+      assert(bottom ? rows[1] > H / bands : rows[1] < H / bands);
+      memset(s.pixels, 0xaa, W * H * 4);
+      for (int i = 0; i < bands; i++) {
+        assert(rows[i] < rows[i + 1]);
+        s.first_row = rows[i];
+        s.last_row = rows[i + 1];
+        assert(draw_run(&s, bytes, n * 4));
+      }
+      assert(!memcmp(s.pixels, ref.pixels, W * H * 4));
+    }
+    assert(draw_bands(&workers, &s, bytes, n * 4));
+    assert(!memcmp(s.pixels, ref.pixels, W * H * 4));
+    assert(!draw_splits(&s, bytes, n * 4 - 1, &load));
+  }
+  draw_bands_free(&workers);
+  draw_free(&s);
+  draw_free(&ref);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--points")) {
     for (int opaque = 0; opaque <= 1; opaque++) {
@@ -854,6 +903,7 @@ int main(int argc, char **argv) {
   }
   spans();
   rectangle_coverage();
+  uneven_bands();
   pending_band();
   texture_regions();
   repeated_frames();

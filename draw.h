@@ -477,6 +477,12 @@ static inline void draw_cut(const DrawVertex *a, const DrawVertex *b, float py,
     }
     return;
   }
+  /* The most restrictive pixel is at one end of the span. A passing
+   * center there means the whole row survives this edge. */
+  if (dy < 0 ? draw_cross(a, b, *left + 0.5f, py) >= 0
+             : draw_cross(a, b, *right - 0.5f, py) > 0) {
+    return;
+  }
   float edge = a->x + (b->x - a->x) * (py - a->y) / dy;
   int x = edge <= *left ? *left : edge >= *right ? *right : (int)edge;
   /* Upward edges include zero, downward edges exclude it. In both cases
@@ -641,13 +647,31 @@ static void draw_spans(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
   if (x0 >= x1) {
     return;
   }
+  /* A vertical edge cuts every row at the same pixel. Keep the original
+   * vertex order for interpolation, including near half-pixel boundaries. */
+  const DrawVertex *p = a, *q = b, *r = c;
+  if (a->x == b->x) {
+    p = b;
+    q = c;
+    r = a;
+  } else if (b->x == c->x) {
+    p = c;
+    q = a;
+    r = b;
+  }
+  int vertical = r->x == p->x;
+  if (vertical) {
+    draw_cut(r, p, y0 + 0.5f, &x0, &x1);
+  }
   int inv = 255 - color.a;
   DrawColor src = draw_tint(color, (DrawColor){color.a, color.a, color.a, color.a});
   for (int y = y0; y < y1; y++) {
     int left = x0, right = x1;
-    draw_cut(a, b, y + 0.5f, &left, &right);
-    draw_cut(b, c, y + 0.5f, &left, &right);
-    draw_cut(c, a, y + 0.5f, &left, &right);
+    draw_cut(p, q, y + 0.5f, &left, &right);
+    draw_cut(q, r, y + 0.5f, &left, &right);
+    if (!vertical) {
+      draw_cut(r, p, y + 0.5f, &left, &right);
+    }
     DrawColor *row = s->pixels + (size_t)y * s->width;
     if (s->state.texture) {
       draw_points(&s->state, row, left, right, y + 0.5f, area, a, b, c);

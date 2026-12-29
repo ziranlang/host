@@ -420,7 +420,7 @@ static void triangle_coverage(int fade, int textured) {
     }
   }
   DrawSurface s = {.width = W, .height = H, .pixels = actual};
-  for (int i = 0; i < 4000; i++) {
+  for (int i = 0; i < 5200; i++) {
     DrawColor tint = {next_random(), next_random(), next_random(),
                       i % 3 == 0 ? 255 : next_random()};
     DrawVertex v[3];
@@ -452,6 +452,18 @@ static void triangle_coverage(int fade, int textured) {
     }
     if (i % 7 == 0) {
       v[2].y = v[1].y + 0.0001f;
+    }
+    if (i >= 4000) {
+      /* Put each directed edge on a vertical pixel boundary and one ULP
+       * either side. Exercise both the inclusive and exclusive cut. */
+      int j = i % 3, k = (j + 1) % 3, l = (j + 2) % 3;
+      int right = (i / 3) % 2;
+      float x = right ? 63.5f : 15.5f;
+      int offset = (i / 6) % 3 - 1;
+      v[j].x = v[k].x = nextafterf(x, x + offset);
+      v[j].y = right ? 39.5f : -2.5f;
+      v[k].y = right ? -2.5f : 39.5f;
+      v[l].x = right ? 1.25f : 80.75f;
     }
     s.first_row = i % 9;
     s.last_row = H - i % 8;
@@ -499,7 +511,7 @@ static void triangle_coverage(int fade, int textured) {
     draw_triangle(&s, v[0], v[1], v[2], NULL);
     assert(!memcmp(expected, actual, sizeof actual));
   }
-  printf("4000 %s triangle comparisons passed\n", textured ? "point texture"
+  printf("5200 %s triangle comparisons passed\n", textured ? "point texture"
                                                   : fade   ? "alpha gradient"
                                                            : "solid");
 }

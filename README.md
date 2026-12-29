@@ -52,7 +52,9 @@ and its message on failure. Request 0 returns the process, parent and thread
 IDs. Requests 1 and 2 return real, effective and saved user and group IDs.
 Requests 3 and 4 take a PID and read the process group or session. Request 5
 reads the supplementary groups. Request 6 calls `setsid()` for the
-calling process and returns its new session ID. Credentials stay unchanged.
+calling process and returns its new session ID. Requests 7 and 8 set and
+read the calling thread's Linux parent-death signal. Requests 9 and 10 set
+and read process dumpability. Credentials stay unchanged.
 The provider uses system calls directly and bundles no upstream implementation.
 
 ## System and process data
@@ -98,7 +100,10 @@ public structures and constants. Guest images have no access to these calls.
   process, group or user for priority queries. Kind 4 sets the priority for
   the same selector and ID using a fourth argument. Kind 5 increments the
   calling thread's nice value by `key` and returns its new value. Linux
-  checks permissions for scheduling, affinity and priority changes.
+  checks permissions for scheduling, affinity and priority changes. Kind 6
+  takes `RLIMIT_CORE` and four words (soft low, soft high, hard low, hard
+  high). It can only lower or retain the calling process's core dump limits
+  and returns their previous values in the same format as kind 0.
 
 ## Local interfaces and pseudoterminals
 

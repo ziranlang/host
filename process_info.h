@@ -372,9 +372,41 @@ static ZxValue host_resources(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return failure(r);
   }
   int key = (int)selector;
-  if (kind == 0) {
+  if (kind == 0 || kind == 6) {
     struct rlimit64 limit;
-    if (getrlimit64(key, &limit)) {
+    if (kind == 6) {
+      /* Only tighten the calling process's core dump limits. Validate even
+       * direct host calls before converting a word to an unsigned integer. */
+      if (key != RLIMIT_CORE || n != 6) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      uint32_t words[4];
+      for (size_t i = 0; i < 4; ++i) {
+        double v = argument_number(args, n, i + 2, "host.resources");
+        if (!(v >= 0 && v <= UINT32_MAX && floor(v) == v)) {
+          errno = EINVAL;
+          return failure(r);
+        }
+        words[i] = (uint32_t)v;
+      }
+      struct rlimit64 next = {words[0] | ((uint64_t)words[1] << 32),
+                              words[2] | ((uint64_t)words[3] << 32)};
+      if (next.rlim_cur > next.rlim_max) {
+        errno = EINVAL;
+        return failure(r);
+      }
+      if (getrlimit64(RLIMIT_CORE, &limit)) {
+        return failure(r);
+      }
+      if (next.rlim_cur > limit.rlim_cur || next.rlim_max > limit.rlim_max) {
+        errno = EPERM;
+        return failure(r);
+      }
+      if (prlimit64(0, RLIMIT_CORE, &next, &limit)) {
+        return failure(r);
+      }
+    } else if (getrlimit64(key, &limit)) {
       return failure(r);
     }
     /* Preserve all bits of both limits, including the infinity sentinel. */

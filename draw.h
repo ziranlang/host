@@ -464,6 +464,94 @@ static float draw_start(const DrawVertex *a, const DrawVertex *b, float py, floa
   return x;
 }
 
+/* At fixed y an edge accepts a prefix or suffix of the row. Division gives
+ * a nearby boundary only. Check the pixel centers on both sides with the
+ * original cross product so ties and nearly horizontal edges round exactly. */
+static inline void draw_cut(const DrawVertex *a, const DrawVertex *b, float py,
+                            int *left, int *right) {
+  float dy = b->y - a->y;
+  if (dy == 0) {
+    float side = draw_cross(a, b, 0, py);
+    if (side < 0 || (side == 0 && !draw_edge(a, b))) {
+      *right = *left;
+    }
+    return;
+  }
+  float edge = a->x + (b->x - a->x) * (py - a->y) / dy;
+  int x = edge <= *left ? *left : edge >= *right ? *right : (int)edge;
+  /* Upward edges include zero, downward edges exclude it. In both cases
+   * the boundary is the first center at or to the right of the line. */
+  if (dy < 0) {
+    while (x > *left && draw_cross(a, b, x - 0.5f, py) >= 0) {
+      x--;
+    }
+    while (x < *right && draw_cross(a, b, x + 0.5f, py) < 0) {
+      x++;
+    }
+    *left = x;
+  } else {
+    while (x > *left && draw_cross(a, b, x - 0.5f, py) <= 0) {
+      x--;
+    }
+    while (x < *right && draw_cross(a, b, x + 0.5f, py) > 0) {
+      x++;
+    }
+    *right = x;
+  }
+}
+
+static void draw_solid(DrawSurface *s, const DrawVertex *a, const DrawVertex *b,
+                       const DrawVertex *c, int x0, int x1, int y0, int y1) {
+  DrawColor color = a->tint;
+  if (!color.a) {
+    return;
+  }
+  if (s->state.clipping) {
+    const float *r = s->state.clip;
+    float right = r[0] + r[2], bottom = r[1] + r[3];
+    if (!(r[0] < x1 && r[1] < y1 && right > x0 && bottom > y0)) {
+      return;
+    }
+    if (x0 < r[0]) {
+      x0 = (int)ceilf(r[0]);
+    }
+    if (y0 < r[1]) {
+      y0 = (int)ceilf(r[1]);
+    }
+    if (x1 > right) {
+      x1 = (int)ceilf(right);
+    }
+    if (y1 > bottom) {
+      y1 = (int)ceilf(bottom);
+    }
+  }
+  if (x0 >= x1) {
+    return;
+  }
+  int inv = 255 - color.a;
+  DrawColor src = draw_tint(color, (DrawColor){color.a, color.a, color.a, color.a});
+  for (int y = y0; y < y1; y++) {
+    int left = x0, right = x1;
+    draw_cut(a, b, y + 0.5f, &left, &right);
+    draw_cut(b, c, y + 0.5f, &left, &right);
+    draw_cut(c, a, y + 0.5f, &left, &right);
+    DrawColor *row = s->pixels + (size_t)y * s->width;
+    if (color.a == 255) {
+      for (int x = left; x < right; x++) {
+        row[x] = color;
+      }
+    } else {
+      /* Untextured blending rounds each contribution separately. */
+      for (int x = left; x < right; x++) {
+        DrawColor d = row[x];
+        row[x] = (DrawColor){
+            src.r + (d.r * inv + 127) / 255, src.g + (d.g * inv + 127) / 255,
+            src.b + (d.b * inv + 127) / 255, src.a + (d.a * inv + 127) / 255};
+      }
+    }
+  }
+}
+
 static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex c,
                           const DrawPlane *plane) {
   const DrawState *state = &s->state;
@@ -484,6 +572,10 @@ static void draw_triangle(DrawSurface *s, DrawVertex a, DrawVertex b, DrawVertex
   int eu = draw_edge(&b, &c), ev = draw_edge(&c, &a), ew = draw_edge(&a, &b);
   int near = fabsf(a.x) < 1e5f && fabsf(a.y) < 1e5f && fabsf(b.x) < 1e5f &&
              fabsf(b.y) < 1e5f && fabsf(c.x) < 1e5f && fabsf(c.y) < 1e5f;
+  if (near && solid && !state->texture && !state->blend && x1 - x0 >= 12) {
+    draw_solid(s, &a, &b, &c, x0, x1, y0, y1);
+    return;
+  }
   int weights = !solid || (state->texture && !plane);
   for (int y = y0; y < y1; y++) {
     DrawColor *row = s->pixels + (size_t)y * s->width;

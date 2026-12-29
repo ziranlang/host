@@ -509,6 +509,8 @@ static inline void draw_cut(const DrawVertex *a, const DrawVertex *b, float py,
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
 #include <emmintrin.h>
 
+static inline void draw_rgba4(DrawColor *row, __m128i pixels, __m128i tint, int white);
+
 /* Modulation rounds to the nearest byte before blending. */
 static inline __m128i draw_modulate(__m128i c, __m128i tint) {
   __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, tint), _mm_set1_epi16(128));
@@ -602,9 +604,20 @@ static void draw_points(const DrawState *state, DrawColor *row, int left, int ri
       int ix[4], iy[4];
       _mm_storeu_si128((__m128i_u *)ix, _mm_cvttps_epi32(sx));
       _mm_storeu_si128((__m128i_u *)iy, _mm_cvttps_epi32(sy));
-      for (int k = 0; k < 4; k++) {
-        draw_over(row + x + k, t->pixels[(size_t)iy[k] * t->width + ix[k]]);
+      /* Gather only the addressed texels. A sloping span can sample
+       * four different rows or end at the last pixel of the texture. */
+      if (t->opaque) {
+        for (int k = 0; k < 4; k++) {
+          row[x + k] = t->pixels[(size_t)iy[k] * t->width + ix[k]];
+        }
+        continue;
       }
+      DrawColor sample[4];
+      for (int k = 0; k < 4; k++) {
+        sample[k] = t->pixels[(size_t)iy[k] * t->width + ix[k]];
+      }
+      __m128i pixels = _mm_loadu_si128((const __m128i_u *)sample);
+      draw_rgba4(row + x, pixels, _mm_setzero_si128(), 1);
     }
   }
 #endif
@@ -869,16 +882,9 @@ static inline __m128i draw_pair(__m128i src, __m128i dst) {
                        draw_products(dst, _mm_sub_epi16(_mm_set1_epi16(255), a)));
 }
 
-/* A point-sampled span can read consecutive pixels or every other pixel
- * at half scale. Both loads stay inside the first and last selected texels. */
-static inline void draw_block(DrawColor *row, const DrawColor *src, int step,
-                              __m128i tint, int white) {
-  __m128i pixels = _mm_loadu_si128((const __m128i_u *)src);
-  if (step == 2) {
-    __m128i tail = _mm_loadu_si128((const __m128i_u *)(src + 3));
-    pixels = _mm_castps_si128(_mm_shuffle_ps(
-        _mm_castsi128_ps(pixels), _mm_castsi128_ps(tail), _MM_SHUFFLE(3, 1, 2, 0)));
-  }
+/* Share the same fixed-point blend between scattered triangle samples and
+ * consecutive rectangle texels. Each lane carries one RGBA8 pixel. */
+static inline void draw_rgba4(DrawColor *row, __m128i pixels, __m128i tint, int white) {
   __m128i zero = _mm_setzero_si128();
   if ((_mm_movemask_epi8(_mm_cmpeq_epi8(pixels, zero)) & 0x8888) == 0x8888) {
     return;
@@ -897,6 +903,19 @@ static inline void draw_block(DrawColor *row, const DrawColor *src, int step,
   lo = draw_pair(lo, _mm_unpacklo_epi8(dst, zero));
   hi = draw_pair(hi, _mm_unpackhi_epi8(dst, zero));
   _mm_storeu_si128((__m128i_u *)row, _mm_packus_epi16(lo, hi));
+}
+
+/* A point-sampled span can read consecutive pixels or every other pixel
+ * at half scale. Both loads stay inside the first and last selected texels. */
+static inline void draw_block(DrawColor *row, const DrawColor *src, int step,
+                              __m128i tint, int white) {
+  __m128i pixels = _mm_loadu_si128((const __m128i_u *)src);
+  if (step == 2) {
+    __m128i tail = _mm_loadu_si128((const __m128i_u *)(src + 3));
+    pixels = _mm_castps_si128(_mm_shuffle_ps(
+        _mm_castsi128_ps(pixels), _mm_castsi128_ps(tail), _MM_SHUFFLE(3, 1, 2, 0)));
+  }
+  draw_rgba4(row, pixels, tint, white);
 }
 #endif
 

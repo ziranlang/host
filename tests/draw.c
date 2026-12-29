@@ -408,15 +408,15 @@ static void pending_band(void) {
 
 /* Reference coverage tests every pixel independently, including centers on
  * shared edges. Compare fractional clips, both windings and partial bands. */
-static void triangle_coverage(int fade, int textured) {
+static void triangle_coverage(int fade, int textured, int opaque) {
   enum { W = 83, H = 41 };
 
   DrawColor expected[W * H], actual[W * H], pixels[37 * 29];
-  DrawTexture texture = {.width = 37, .height = 29, .pixels = pixels};
+  DrawTexture texture = {.width = 37, .height = 29, .pixels = pixels, .opaque = opaque};
   if (textured) {
     for (int j = 0; j < 37 * 29; j++) {
-      pixels[j] =
-          (DrawColor){next_random(), next_random(), next_random(), next_random()};
+      pixels[j] = (DrawColor){next_random(), next_random(), next_random(),
+                              texture.opaque ? 255 : next_random()};
     }
   }
   DrawSurface s = {.width = W, .height = H, .pixels = actual};
@@ -511,9 +511,11 @@ static void triangle_coverage(int fade, int textured) {
     draw_triangle(&s, v[0], v[1], v[2], NULL);
     assert(!memcmp(expected, actual, sizeof actual));
   }
-  printf("5200 %s triangle comparisons passed\n", textured ? "point texture"
-                                                  : fade   ? "alpha gradient"
-                                                           : "solid");
+  printf("5200 %s triangle comparisons passed\n", texture.opaque
+                                                      ? "opaque point texture"
+                                                  : textured ? "point texture"
+                                                  : fade     ? "alpha gradient"
+                                                             : "solid");
 }
 
 static void strip_coverage(void) {
@@ -575,6 +577,45 @@ static void strip_coverage(void) {
   }
   assert(fast > 1000);
   printf("4000 strip comparisons passed, %d fast\n", fast);
+}
+
+/* Point-filtered atlas tiles with sloped edges, at half and full scale. */
+static void point_benchmark(int width, int opaque) {
+  enum { W = 800, H = 160 };
+
+  static DrawColor pixels[256 * 256], canvas[W * H];
+  DrawTexture texture = {
+      .width = 256, .height = 256, .pixels = pixels, .opaque = opaque};
+  DrawSurface s = {.width = W, .height = H, .last_row = H, .pixels = canvas};
+  s.state.texture = &texture;
+  for (unsigned i = 0; i < 256 * 256; i++) {
+    pixels[i] = (DrawColor){i * 7, i >> 5, i >> 8, opaque ? 255 : i * 13u};
+  }
+  double times[61];
+  for (int i = 0; i < 61; i++) {
+    memset(canvas, 83, sizeof canvas);
+    Uint64 start = SDL_GetPerformanceCounter();
+    for (int y = 0; y < H; y += width) {
+      for (int x = 0; x < W; x += width) {
+        DrawVertex v[4];
+        quad(v, x + .25f, y, width, width, (x / width % 8) * .125f,
+             (y / width % 8) * .125f, .125f, .125f, white);
+        v[2].y -= 2.25f;
+        v[3].y += 1.5f;
+        draw_triangle(&s, v[0], v[1], v[2], NULL);
+        draw_triangle(&s, v[0], v[2], v[3], NULL);
+      }
+    }
+    times[i] =
+        1000.0 * (SDL_GetPerformanceCounter() - start) / SDL_GetPerformanceFrequency();
+  }
+  unsigned hash = 0;
+  for (size_t i = 0; i < sizeof canvas; i++) {
+    hash = 31 * hash + ((unsigned char *)canvas)[i];
+  }
+  qsort(times, 61, sizeof(double), compare);
+  printf("points width=%d opaque=%d median %.3f ms p90 %.3f ms pixels %08x\n", width,
+         opaque, times[30], times[54], hash);
 }
 
 static void span_benchmark(int alpha, int width, int strip) {
@@ -678,15 +719,23 @@ static void moving_overlay(int bench) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--points")) {
+    for (int opaque = 0; opaque <= 1; opaque++) {
+      point_benchmark(16, opaque);
+      point_benchmark(32, opaque);
+    }
+    return 0;
+  }
   if (argc == 2 && !strcmp(argv[1], "--overlay")) {
     moving_overlay(1);
     return 0;
   }
   moving_overlay(0);
   strip_coverage();
-  triangle_coverage(0, 0);
-  triangle_coverage(1, 0);
-  triangle_coverage(0, 1);
+  triangle_coverage(0, 0, 0);
+  triangle_coverage(1, 0, 0);
+  triangle_coverage(0, 1, 0);
+  triangle_coverage(0, 1, 1);
   if (argc == 2 && !strcmp(argv[1], "--fade")) {
     span_benchmark(-1, 20, 0);
     span_benchmark(-1, 40, 0);

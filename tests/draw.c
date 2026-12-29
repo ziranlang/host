@@ -1,0 +1,236 @@
+/* cc -std=c99 -O3 tests/draw.c $(pkg-config --cflags --libs sdl2) -lm -o "$TMPDIR/draw"
+ * Run with --bench for median milliseconds per 1920x1080 command list. */
+#ifdef NDEBUG
+#error Tests require assertions
+#endif
+#include "../bands.h"
+#include <assert.h>
+#include <stdio.h>
+
+static unsigned seed = 123;
+
+static unsigned next_random(void) {
+  seed = 1664525u * seed + 1013904223u;
+  return seed >> 8;
+}
+
+static DrawColor white = {255, 255, 255, 255};
+
+static void quad(DrawVertex *v, float x, float y, float w, float h, float u, float t,
+                 float du, float dt, DrawColor c) {
+  v[0] = (DrawVertex){x, y, u, t, c};
+  v[1] = (DrawVertex){x, y + h, u, t + dt, c};
+  v[2] = (DrawVertex){x + w, y + h, u + du, t + dt, c};
+  v[3] = (DrawVertex){x + w, y, u + du, t, c};
+}
+
+static void upload(DrawSurface *s, int id, int mode) {
+  DrawColor tex[32 * 32];
+  for (int i = 0; i < 1024; i++) {
+    tex[i] = (DrawColor){next_random(), next_random(), next_random(),
+                         mode == 0   ? 255
+                         : mode == 1 ? (i % 7 ? 255 : 0)
+                                     : i % 256};
+  }
+  assert(draw_texture(s, id, 32, (char *)tex, sizeof tex));
+}
+
+static int compare(const void *a, const void *b) {
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+static void benchmark(int mode, int ids, int scale) {
+  DrawSurface s = {0};
+  DrawBands bands = {0};
+  for (int i = 1; i <= ids; i++) {
+    upload(&s, i, mode);
+  }
+  static int32_t list[200000];
+  int n = 0;
+  list[n++] = DRAW_CLEAR;
+  list[n++] = 0x70402010;
+  list[n++] = 1920;
+  list[n++] = 1080;
+  for (int y = 0; y < 1080; y += scale) {
+    for (int x = 0; x < 1920; x += scale) {
+      list[n++] = DRAW_STATE;
+      memset(list + n, 0, DRAW_STATE_WORDS * 4);
+      list[n] = 1 + next_random() % ids;
+      n += DRAW_STATE_WORDS;
+      list[n++] = DRAW_SHAPE | (4 << 8);
+      DrawVertex v[4];
+      quad(v, x, y, scale, scale, 0, 0, 1, 1, white);
+      memcpy(list + n, v, sizeof v);
+      n += 20;
+    }
+  }
+  size_t size = n * 4;
+  assert(draw_run(&s, (char *)list, size));
+  size_t bytes = 1920 * 1080 * 4;
+  void *expected = malloc(bytes);
+  assert(expected);
+  memcpy(expected, s.pixels, bytes);
+  assert(draw_bands(&bands, &s, (char *)list, size));
+  assert(!memcmp(expected, s.pixels, bytes));
+  free(expected);
+  printf("alpha=%d ids=%d tile=%d", mode, ids, scale);
+  for (int multi = 0; multi < 2; multi++) {
+    double times[31];
+    for (int i = 0; i < 31; i++) {
+      Uint64 start = SDL_GetPerformanceCounter();
+      int ok = multi ? draw_bands(&bands, &s, (char *)list, size)
+                     : draw_run(&s, (char *)list, size);
+      assert(ok);
+      times[i] = 1000.0 * (SDL_GetPerformanceCounter() - start) /
+                 SDL_GetPerformanceFrequency();
+    }
+    qsort(times, 31, sizeof(double), compare);
+    printf(" %d-thread %.3f (p90 %.3f)", multi ? bands.count + 1 : 1, times[15],
+           times[27]);
+  }
+  puts("");
+  draw_bands_free(&bands);
+  draw_free(&s);
+}
+
+static void alpha_test(void) {
+  DrawState state = {0};
+  for (int a = 0; a < 256; a++) {
+    for (int x = 0; x < 256; x++) {
+      for (int y = 0; y < 256; y++) {
+        DrawColor src = {x, 255 - x, y, a}, dst = {y, y, x, 255 - y}, expected = dst;
+        draw_pixel(&state, &expected, src);
+        draw_over(&dst, src);
+        assert(!memcmp(&dst, &expected, 4));
+      }
+    }
+  }
+}
+
+static void index_test(void) {
+  DrawSurface s = {0};
+  int32_t w[DRAW_STATE_WORDS] = {0};
+  for (int i = 1; i <= 513; i++) {
+    upload(&s, -i * 65536, i % 3);
+  }
+  for (int i = 1; i <= 513; i++) {
+    w[0] = -i * 65536;
+    assert(draw_state(&s, (char *)w));
+    assert(s.state.texture->id == w[0]);
+    if (i % 2) {
+      assert(draw_texture(&s, w[0], 0, NULL, 0));
+      assert(!s.state.texture);
+      assert(!draw_state(&s, (char *)w));
+    } else {
+      upload(&s, w[0], 0);
+      assert(!s.state.texture);
+      assert(draw_state(&s, (char *)w));
+      assert(s.state.texture->opaque);
+    }
+  }
+  assert(s.used == 256);
+  draw_free(&s);
+}
+
+static void differential(void) {
+  enum { W = 67, H = 51 };
+
+  DrawSurface s = {0}, ref = {0};
+  assert(draw_canvas(&s, W, H, NULL, 0));
+  assert(draw_canvas(&ref, W, H, NULL, 0));
+  for (int i = 1; i <= 3; i++) {
+    upload(&s, i, i - 1);
+  }
+  DrawBands workers = {0};
+  int32_t list[4 + 37 * 64] = {DRAW_CLEAR, 0x14284a10, W, H};
+  int n = 4;
+  for (int k = 0; k < 12000; k++) {
+    int32_t w[DRAW_STATE_WORDS] = {1 + k % 3, k % 13 ? 0 : k % 8, k % 11 == 0,
+                                   next_random() % 4, next_random() % 2};
+    assert(draw_state(&s, (char *)w));
+    if (k % 5 == 0) {
+      s.state.clipping = 1;
+      float clip[] = {4.2f, 3.5f, 50.4f, 32.6f};
+      memcpy(s.state.clip, clip, sizeof clip);
+    }
+    ref.state = s.state;
+    DrawVertex v[4];
+    DrawColor tint =
+        k % 4 ? white
+              : (DrawColor){next_random(), next_random(), next_random(), next_random()};
+    float x = (int)(next_random() % 70) - 20, y = (int)(next_random() % 55) - 15;
+    float width = 1 + next_random() % 64, height = 1 + next_random() % 58;
+    if (k % 2) {
+      x += 0.1f;
+      y += 0.3f;
+      width += 0.45f;
+      height += 0.15f;
+    }
+    if (k % 17 == 0) {
+      /* Near a diagonal through pixel centers, rounding can make the two
+       * triangle coverage tests agree instead of being complementary. */
+      quad(v, 0.1f, 9.1f, 37.2f, 37.2f, 0, 0, 1, 1, tint);
+    } else if (k % 7 == 0) {
+      quad(v, x, y, 32, 32, 0, 0, 1, 1, tint);
+    } else {
+      quad(v, x, y, width, height, -0.2f, 1.1f, k % 3 ? 1.7f : -1.1f, -1.25f, tint);
+    }
+    for (int i = 0; i < k % 4; i++) {
+      DrawVertex first = v[0];
+      memmove(v, v + 1, 3 * sizeof first);
+      v[3] = first;
+    }
+    if (k < 64) {
+      list[n++] = DRAW_STATE;
+      w[8] = s.state.clipping;
+      memcpy(w + 9, s.state.clip, sizeof s.state.clip);
+      memcpy(list + n, w, sizeof w);
+      n += DRAW_STATE_WORDS;
+      list[n++] = DRAW_SHAPE | (4 << 8);
+      memcpy(list + n, v, sizeof v);
+      n += 4 * DRAW_VERTEX_WORDS;
+    }
+    DrawPlane plane;
+    assert(draw_plane(&s, v, &plane));
+    memset(s.pixels, k, W * H * 4);
+    memset(ref.pixels, k, W * H * 4);
+    draw_triangle(&ref, v[0], v[1], v[2], &plane);
+    draw_triangle(&ref, v[0], v[2], v[3], &plane);
+    int bands = 1 + next_random() % 7;
+    for (int b = 0; b < bands; b++) {
+      s.first_row = H * b / bands;
+      s.last_row = H * (b + 1) / bands;
+      assert(draw_quad(&s, v, &plane));
+    }
+    if (memcmp(ref.pixels, s.pixels, W * H * 4)) {
+      fprintf(stderr, "quad mismatch at case %d\n", k);
+      abort();
+    }
+  }
+  s.first_row = 0;
+  s.last_row = H;
+  assert(draw_run(&s, (char *)list, n * 4));
+  memcpy(ref.pixels, s.pixels, W * H * 4);
+  memset(s.pixels, 0, W * H * 4);
+  assert(draw_bands(&workers, &s, (char *)list, n * 4));
+  assert(!memcmp(s.pixels, ref.pixels, W * H * 4));
+  draw_bands_free(&workers);
+  draw_free(&s);
+  draw_free(&ref);
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--bench")) {
+    benchmark(0, 1, 32);
+    benchmark(0, 2048, 32);
+    benchmark(1, 2048, 48);
+    benchmark(2, 2048, 32);
+  } else {
+    alpha_test();
+    index_test();
+    differential();
+    puts("alpha, texture index and 12000 quad comparisons passed");
+  }
+  return 0;
+}

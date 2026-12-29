@@ -28,7 +28,8 @@ typedef struct {
 typedef struct DrawTexture {
   int id, width, height;
   DrawColor *pixels;
-  struct DrawTexture *next;
+  struct DrawTexture *next, *previous, *chain;
+  int opaque;
 } DrawTexture;
 
 typedef struct {
@@ -46,6 +47,8 @@ typedef struct DrawSurface {
   int width, height;
   DrawColor *pixels;
   DrawTexture *textures;
+  DrawTexture **buckets;
+  size_t capacity, used;
   DrawState state;
   /* Commands from DRAW_GPU on go to gpu.h. */
   int (*gpu)(void *state, struct DrawSurface *, int command, const int32_t *words,
@@ -68,19 +71,44 @@ typedef struct {
   DrawColor tint;
 } DrawVertex;
 
-static void draw_drop(DrawSurface *s, int id) {
-  for (DrawTexture **p = &s->textures; *p; p = &(*p)->next) {
-    DrawTexture *t = *p;
-    if (t->id == id) {
-      if (s->state.texture == t) {
-        s->state.texture = NULL;
-      }
-      *p = t->next;
-      free(t->pixels);
-      free(t);
-      return;
-    }
+/* Bands borrow the same index. Only uploads and drops mutate it. Keep the
+ * iteration list for GPU imports, independent of hash collisions. */
+static size_t draw_bucket(int id, size_t capacity) {
+  uint32_t key = (uint32_t)id * 2654435761u;
+  return (key ^ (key >> 16)) & (capacity - 1);
+}
+
+static DrawTexture **draw_slot(DrawSurface *s, int id) {
+  DrawTexture **slot = &s->buckets[draw_bucket(id, s->capacity)];
+  while (*slot && (*slot)->id != id) {
+    slot = &(*slot)->chain;
   }
+  return slot;
+}
+
+static void draw_drop(DrawSurface *s, int id) {
+  if (!s->capacity) {
+    return;
+  }
+  DrawTexture **slot = draw_slot(s, id), *t = *slot;
+  if (!t) {
+    return;
+  }
+  *slot = t->chain;
+  s->used--;
+  if (s->state.texture == t) {
+    s->state.texture = NULL;
+  }
+  if (t->previous) {
+    t->previous->next = t->next;
+  } else {
+    s->textures = t->next;
+  }
+  if (t->next) {
+    t->next->previous = t->previous;
+  }
+  free(t->pixels);
+  free(t);
 }
 
 static void draw_free(DrawSurface *s) {
@@ -89,6 +117,7 @@ static void draw_free(DrawSurface *s) {
   }
   free(s->pixels);
   free(s->columns);
+  free(s->buckets);
   *s = (DrawSurface){0};
 }
 
@@ -102,6 +131,21 @@ static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
   if (width < 0 || !size || size % row || size / row > 65536) {
     return 0;
   }
+  if (s->used == s->capacity) {
+    size_t capacity = s->capacity ? s->capacity * 2 : 16;
+    DrawTexture **buckets = calloc(capacity, sizeof *buckets);
+    if (!buckets) {
+      return 0;
+    }
+    for (DrawTexture *item = s->textures; item; item = item->next) {
+      size_t i = draw_bucket(item->id, capacity);
+      item->chain = buckets[i];
+      buckets[i] = item;
+    }
+    free(s->buckets);
+    s->buckets = buckets;
+    s->capacity = capacity;
+  }
   DrawTexture *t = calloc(1, sizeof *t);
   DrawColor *pixels = malloc(size);
   if (!t || !pixels) {
@@ -110,7 +154,25 @@ static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
     return 0;
   }
   memcpy(pixels, bytes, size);
-  *t = (DrawTexture){id, width, (int)(size / row), pixels, s->textures};
+  *t = (DrawTexture){.id = id,
+                     .width = width,
+                     .height = (int)(size / row),
+                     .pixels = pixels,
+                     .next = s->textures,
+                     .opaque = 1};
+  for (size_t i = 0; i < size / 4; i++) {
+    if (pixels[i].a != 255) {
+      t->opaque = 0;
+      break;
+    }
+  }
+  size_t bucket = draw_bucket(id, s->capacity);
+  t->chain = s->buckets[bucket];
+  s->buckets[bucket] = t;
+  s->used++;
+  if (s->textures) {
+    s->textures->previous = t;
+  }
   s->textures = t;
   return 1;
 }
@@ -412,6 +474,53 @@ static int draw_shared(const DrawVertex *v, int x, int y) {
          (two > 0 || (two == 0 && draw_edge(&v[2], &v[0])));
 }
 
+/* Four independent 16-bit products. Round source and destination separately,
+ * including alpha. For p <= 255*255, (p+127)/255 equals (q+(q>>8))>>8
+ * with q=p+128. Neither the products nor the rounding carry between lanes. */
+static inline uint64_t draw_scaled(DrawColor c, unsigned weight) {
+  uint32_t word;
+  memcpy(&word, &c, 4);
+  const uint64_t mask = UINT64_C(0x00ff00ff00ff00ff);
+  uint64_t lanes = (word | ((uint64_t)word << 24)) & mask;
+  uint64_t q = lanes * weight + UINT64_C(0x0080008000800080);
+  return ((q + ((q >> 8) & mask)) >> 8) & mask;
+}
+
+static inline void draw_over(DrawColor *dst, DrawColor c) {
+  if (c.a == 255) {
+    *dst = c;
+    return;
+  }
+  if (!c.a) {
+    return;
+  }
+  uint64_t result = draw_scaled(c, c.a) + draw_scaled(*dst, 255 - c.a);
+  uint32_t word = (uint32_t)(result | (result >> 24));
+  memcpy(dst, &word, 4);
+}
+
+static inline void draw_span(DrawColor *row, const DrawColor *src,
+                             const DrawColumn *cols, int begin, int end, int linear,
+                             int opaque, DrawColor tint, int white) {
+  if (white && opaque) {
+    if (linear) {
+      memcpy(row + begin, src + cols[begin].left, (end - begin) * sizeof *row);
+      return;
+    }
+    for (int x = begin; x < end; x++) {
+      row[x] = src[cols[x].left];
+    }
+  } else if (white) {
+    for (int x = begin; x < end; x++) {
+      draw_over(row + x, src[cols[x].left]);
+    }
+  } else {
+    for (int x = begin; x < end; x++) {
+      draw_over(row + x, draw_tint(src[cols[x].left], tint));
+    }
+  }
+}
+
 /* An upright textured quad of one tint. Every row uses the same texture columns,
  * so they are found once. The result equals two calls of draw_triangle. */
 static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane) {
@@ -457,15 +566,26 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
     s->column_count = s->width;
   }
   DrawColumn *columns = s->columns;
+  int point = !state->filter && !state->blend;
+  int linear = 1;
   for (int x = x0; x < x1; x++) {
     float u = (float)((double)plane->ds * x + plane->s) * t->width;
     u -= state->filter ? 0.5f : 0;
     int i = draw_floor(u);
+    if (point) {
+      columns[x].left = draw_wrap(i, t->width, state->wrap);
+      linear &= columns[x].left - columns[x0].left == x - x0;
+      continue;
+    }
     columns[x] = (DrawColumn){draw_wrap(i, t->width, state->wrap),
                               draw_wrap(i + 1, t->width, state->wrap), u - i};
   }
   DrawColor tint = v[0].tint;
   int white = tint.r == 255 && tint.g == 255 && tint.b == 255 && tint.a == 255;
+  /* For integral corners with area <= 2^23, both half-integer edge
+   * products are exact, so the two edge tests are complementary. */
+  int exact = (right - left) * (bottom - top) <= 8388608 && left == floorf(left) &&
+              right == floorf(right) && top == floorf(top) && bottom == floorf(bottom);
   float slope = (v[2].x - v[0].x) / (v[2].y - v[0].y);
   for (int y = y0; y < y1; y++) {
     if (!draw_inside(state, x0, y)) {
@@ -476,6 +596,42 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
     h -= state->filter ? 0.5f : 0;
     int j = draw_floor(h);
     int upper = draw_wrap(j, t->height, state->wrap);
+    if (point) {
+      if (state->flipped) {
+        upper = t->height - 1 - upper;
+      }
+      const DrawColor *src = t->pixels + (size_t)upper * t->width;
+      int begin = x0;
+      if (!exact) {
+        float shared = v[0].x + slope * (y + 0.5f - v[0].y);
+        int middle = draw_floor(shared);
+        for (int x = middle - 3; x <= middle + 3; x++) {
+          if (x < x0 || x >= x1 || fabsf(x + 0.5f - shared) > 2) {
+            continue;
+          }
+          int times = draw_shared(v, x, y);
+          if (times == 1) {
+            continue;
+          }
+          if (begin < x) {
+            draw_span(row, src, columns, begin, x, linear, t->opaque, tint, white);
+          }
+          if (times == 2) {
+            DrawColor c = src[columns[x].left];
+            if (!white) {
+              c = draw_tint(c, tint);
+            }
+            draw_over(row + x, c);
+            draw_over(row + x, c);
+          }
+          begin = x + 1;
+        }
+      }
+      if (begin < x1) {
+        draw_span(row, src, columns, begin, x1, linear, t->opaque, tint, white);
+      }
+      continue;
+    }
     int lower = draw_wrap(j + 1, t->height, state->wrap);
     if (state->flipped) {
       upper = t->height - 1 - upper;
@@ -568,8 +724,8 @@ static int draw_state(DrawSurface *s, const char *at) {
                  .rgb = {w[5] & 0xffff, w[5] >> 16 & 0xffff, w[6] & 0xffff},
                  .alpha = {w[7] & 0xffff, w[7] >> 16 & 0xffff, w[6] >> 16 & 0xffff}};
   memcpy(n.clip, w + 9, sizeof n.clip);
-  for (DrawTexture *t = w[0] ? s->textures : NULL; t && !n.texture; t = t->next) {
-    n.texture = t->id == w[0] ? t : NULL;
+  if (w[0] && s->capacity) {
+    n.texture = *draw_slot(s, w[0]);
   }
   s->state = n;
   return !w[0] || n.texture;
@@ -642,6 +798,13 @@ static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
       at += length;
       if (count == 2) {
         draw_line(s, &v[0], &v[1]);
+        continue;
+      }
+      /* Reject only when every vertex is strictly outside this band. */
+      if (count == 4 && ((v[0].y < s->first_row && v[1].y < s->first_row &&
+                          v[2].y < s->first_row && v[3].y < s->first_row) ||
+                         (v[0].y >= s->last_row && v[1].y >= s->last_row &&
+                          v[2].y >= s->last_row && v[3].y >= s->last_row))) {
         continue;
       }
       DrawPlane uv;

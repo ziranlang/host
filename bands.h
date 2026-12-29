@@ -64,6 +64,80 @@ static void draw_bands_free(DrawBands *b) {
   *b = (DrawBands){0};
 }
 
+/* An unchanged prefix can have a different cursor or overlay at the end.
+ * Include both tails so moving or removing a shape restores the old pixels.
+ * Lines have different endpoint rounding. Leave them and clears to full replay. */
+static int draw_tail_rows(const char *bytes, size_t size, int *first, int *last) {
+  while (size >= 4) {
+    uint32_t head;
+    memcpy(&head, bytes, 4);
+    bytes += 4;
+    size -= 4;
+    if (head == DRAW_STATE && size >= DRAW_STATE_WORDS * 4) {
+      bytes += DRAW_STATE_WORDS * 4;
+      size -= DRAW_STATE_WORDS * 4;
+      continue;
+    }
+    unsigned count = head >> 8;
+    if ((head & 255) != DRAW_SHAPE || (count != 3 && count != 4) ||
+        size < count * sizeof(DrawVertex)) {
+      return 0;
+    }
+    for (unsigned i = 0; i < count; i++) {
+      float y;
+      memcpy(&y, bytes + 4, 4);
+      if (!(y > -1e5f && y < 1e5f)) {
+        return 0;
+      }
+      if (y < *first) {
+        *first = (int)floorf(y);
+      }
+      if (y > *last) {
+        *last = (int)ceilf(y);
+      }
+      bytes += sizeof(DrawVertex);
+      size -= sizeof(DrawVertex);
+    }
+  }
+  return !size;
+}
+
+/* The saved list was validated, starts with a clear and sets its own state.
+ * Compare whole commands so a later state change covers all following shapes.
+ * For a narrow band the caller alone can redraw it without a worker wakeup. */
+static int draw_overlay(DrawSurface *s, const char *bytes, size_t size) {
+  size_t common = size < s->frame_size ? size : s->frame_size;
+  if (common < 4096 || memcmp(s->frame, bytes, common / 2)) {
+    return 0;
+  }
+  size_t at = 0;
+  while (at < common) {
+    uint32_t head;
+    memcpy(&head, s->frame + at, 4);
+    size_t words = (head & 255) == DRAW_CLEAR   ? 3
+                   : (head & 255) == DRAW_STATE ? DRAW_STATE_WORDS
+                                                : (head >> 8) * DRAW_VERTEX_WORDS;
+    size_t length = (1 + words) * 4;
+    if (length > common - at || memcmp(s->frame + at, bytes + at, length)) {
+      break;
+    }
+    at += length;
+  }
+  int first = s->height, last = 0;
+  if (!draw_tail_rows(s->frame + at, s->frame_size - at, &first, &last) ||
+      !draw_tail_rows(bytes + at, size - at, &first, &last)) {
+    return 0;
+  }
+  first = first < 0 ? 0 : first;
+  last = last > s->height ? s->height : last;
+  if (last <= first || last - first > s->height / DRAW_BANDS) {
+    return 0;
+  }
+  s->first_row = first;
+  s->last_row = last;
+  return 1;
+}
+
 static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t size) {
   /* The canvas is still presented by the window on a hit. No hash collisions
    * or borrowed command buffers: compare the complete list, byte for byte. */
@@ -72,6 +146,16 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
   }
   if (!b->started) {
     draw_bands_start(b);
+  }
+  if (size <= s->frame_capacity && draw_overlay(s, bytes, size)) {
+    int ok = draw_run(s, bytes, size);
+    s->first_row = 0;
+    s->last_row = s->height;
+    if (ok) {
+      memcpy(s->frame, bytes, size);
+      s->frame_size = size;
+    }
+    return ok;
   }
   if (!b->count || size < 4096 || !draw_splits(s, bytes, size)) {
     return draw_run(s, bytes, size);

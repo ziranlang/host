@@ -484,7 +484,75 @@ static void solid_benchmark(int alpha, int width) {
   draw_free(&s);
 }
 
+/* A changing overlay may expose pixels under its old position. Compare to
+ * a full redraw after moves, removal, tint changes and clipped edges. */
+static void moving_overlay(int bench) {
+  DrawSurface s = {0}, ref = {0};
+  DrawBands pool = {0};
+
+  enum { W = 1024, H = 742 };
+
+  static int32_t list[24000] = {DRAW_CLEAR, -1, W, H, DRAW_STATE};
+  int n = 5 + DRAW_STATE_WORDS;
+  DrawVertex v[4];
+  for (int y = 0; y < H; y += 32) {
+    for (int x = 0; x < W; x += 32) {
+      quad(v, x, y, 32, 32, 0, 0, 1, 1, (DrawColor){x, y, x + y, 189});
+      list[n++] = DRAW_SHAPE | (4 << 8);
+      memcpy(list + n, v, sizeof v);
+      n += 4 * DRAW_VERTEX_WORDS;
+    }
+  }
+  list[n++] = DRAW_STATE;
+  int state = n;
+  n += DRAW_STATE_WORDS;
+  double times[101];
+  for (int i = 0; i < (bench ? 101 : 34); i++) {
+    float y = bench        ? 92
+              : i % 6 == 0 ? -12.25f
+              : i % 6 == 1 ? H - 2.5f
+                           : 112 + (i % 2) * 92.5f;
+    quad(v, 317 + i, y, 87, 87, 0, 0, 1, 1, (DrawColor){230, 120, i, 170});
+    list[n] = DRAW_SHAPE | (4 << 8);
+    memcpy(list + n + 1, v, sizeof v);
+    size_t size = (n + (!bench && i % 7 == 2 ? 0 : 1 + 4 * DRAW_VERTEX_WORDS)) * 4;
+    if (!bench) {
+      list[state + 1] = (i / 2) % 2;
+    }
+    if (!bench && i == 14) {
+      list[1] ^= 0x173;
+    }
+    if (!bench && i == 4 && pool.count) {
+      DrawSurface probe = s;
+      assert(!draw_overlay(&probe, (const char *)list, size - 1));
+      assert(draw_overlay(&probe, (const char *)list, size));
+      assert(probe.first_row == 112 && probe.last_row == 292);
+    }
+    Uint64 start = SDL_GetPerformanceCounter();
+    assert(draw_bands(&pool, &s, (const char *)list, size));
+    times[i] =
+        1000.0 * (SDL_GetPerformanceCounter() - start) / SDL_GetPerformanceFrequency();
+    if (!bench || i == 100) {
+      assert(draw_run(&ref, (const char *)list, size));
+      assert(!memcmp(ref.pixels, s.pixels, W * H * 4));
+      assert(!s.first_row && s.last_row == H);
+    }
+  }
+  if (bench) {
+    qsort(times, 101, sizeof(double), compare);
+    printf("moving overlay median %.3f ms p90 %.3f ms\n", times[50], times[90]);
+  }
+  draw_bands_free(&pool);
+  draw_free(&ref);
+  draw_free(&s);
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--overlay")) {
+    moving_overlay(1);
+    return 0;
+  }
+  moving_overlay(0);
   solid_triangles();
   if (argc == 2 && !strcmp(argv[1], "--solid")) {
     solid_benchmark(255, 20);

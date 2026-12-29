@@ -22,6 +22,96 @@ typedef struct {
   int count, started;
 } DrawBands;
 
+/* Look for a stable background of large textured rectangles. Both parts must
+ * establish their own state, and the clear supplies all starting pixels.
+ * Wait for a second use before allocating or copying a canvas during pans. */
+static void draw_layer(DrawSurface *s, const char *bytes, size_t size) {
+  DrawLayer *layer = s->layer;
+  if (layer) {
+    layer->active = 0;
+  }
+  size_t pixels = (size_t)s->width * s->height;
+  uint32_t op;
+  memcpy(&op, bytes, 4);
+  if (op != DRAW_CLEAR || pixels < 65536 || pixels > 4 * 1024 * 1024) {
+    return;
+  }
+  size_t at = DRAW_CLEAR_BYTES;
+  float area = 0;
+  for (;;) {
+    if (size - at < 4) {
+      return;
+    }
+    memcpy(&op, bytes + at, 4);
+    if (op != DRAW_STATE) {
+      return;
+    }
+    if (at == DRAW_LAYER_LIMIT || size - at < DRAW_PAIR_BYTES) {
+      break;
+    }
+    int32_t texture;
+    memcpy(&texture, bytes + at + 4, 4);
+    const char *shape = bytes + at + (1 + DRAW_STATE_WORDS) * 4;
+    memcpy(&op, shape, 4);
+    if (!texture || op != (DRAW_SHAPE | (4 << 8))) {
+      break;
+    }
+    DrawVertex v[4];
+    memcpy(v, shape + 4, sizeof v);
+    float w = fabsf(v[2].x - v[0].x), h = fabsf(v[2].y - v[0].y);
+    if (!(w >= s->width / 8 && h >= s->height / 8)) {
+      break;
+    }
+    area += w * h;
+    at += DRAW_PAIR_BYTES;
+  }
+  if (area < pixels * .5f) {
+    return;
+  }
+  if (!layer) {
+    s->layer = layer = calloc(1, sizeof *layer);
+    if (!layer) {
+      return;
+    }
+  }
+  if (layer->size != at || memcmp(layer->commands, bytes, at)) {
+    memcpy(layer->commands, bytes, at);
+    layer->size = at;
+    layer->ready = 0;
+    return;
+  }
+  if (pixels > layer->capacity) {
+    DrawColor *next = realloc(layer->pixels, pixels * sizeof *next);
+    if (!next) {
+      return;
+    }
+    layer->pixels = next;
+    layer->capacity = pixels;
+  }
+  layer->active = 1;
+}
+
+/* Each worker saves or restores only its own rows. The saved image becomes
+ * reusable once all workers have completed the same successful frame. */
+static int draw_rows(DrawSurface *s, const char *bytes, size_t size) {
+  DrawLayer *layer = s->layer;
+  if (layer && layer->active) {
+    size_t first = (size_t)s->first_row * s->width;
+    size_t length = (size_t)(s->last_row - s->first_row) * s->width * sizeof(DrawColor);
+    if (layer->ready) {
+      memcpy(s->pixels + first, layer->pixels + first, length);
+    } else {
+      if (!draw_run(s, bytes, layer->size)) {
+        return 0;
+      }
+      memcpy(layer->pixels + first, s->pixels + first, length);
+    }
+    bytes += layer->size;
+    size -= layer->size;
+  }
+  return draw_run(s, bytes, size);
+}
+
 static int draw_worker(void *data) {
   DrawBand *band = data;
   for (;;) {
@@ -29,7 +119,7 @@ static int draw_worker(void *data) {
     if (band->stop) {
       return 0;
     }
-    band->result = draw_run(&band->surface, band->bytes, band->size);
+    band->result = draw_rows(&band->surface, band->bytes, band->size);
     SDL_SemPost(band->done);
   }
 }
@@ -205,6 +295,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     return draw_run(s, bytes, size);
   }
   int bands = b->count + 1, rows[DRAW_BANDS + 1];
+  draw_layer(s, bytes, size);
   draw_boundaries(s, &load, bands, rows);
   for (int i = 0; i < b->count; i++) {
     DrawBand *band = &b->workers[i];
@@ -220,7 +311,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     SDL_SemPost(band->start);
   }
   s->last_row = rows[1];
-  int ok = draw_run(s, bytes, size);
+  int ok = draw_rows(s, bytes, size);
   s->last_row = s->height;
   /* A worker can still be asleep when our rows are done. Take its start
    * token if it has not claimed this frame. No other thread can then touch
@@ -230,7 +321,7 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
     DrawBand *band = &b->workers[i];
     if (SDL_SemTryWait(band->start) == 0) {
       local |= 1u << i;
-      band->result = draw_run(&band->surface, bytes, size);
+      band->result = draw_rows(&band->surface, bytes, size);
     }
   }
   for (int i = 0; i < b->count; i++) {
@@ -239,6 +330,9 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
       SDL_SemWait(band->done);
     }
     ok = ok && band->result;
+  }
+  if (s->layer && s->layer->active) {
+    s->layer->ready = ok;
   }
   /* draw_splits excluded GPU commands and resizes. Require an initial clear
    * and an explicit state before any shape, so no incoming pixels or state

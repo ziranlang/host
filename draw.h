@@ -25,6 +25,20 @@ typedef struct {
   uint8_t r, g, b, a;
 } DrawColor;
 
+/* One clear followed by a bounded run of state/quad pairs. */
+enum {
+  DRAW_CLEAR_BYTES = 4 * 4,
+  DRAW_PAIR_BYTES = (2 + DRAW_STATE_WORDS + 4 * DRAW_VERTEX_WORDS) * 4,
+  DRAW_LAYER_LIMIT = DRAW_CLEAR_BYTES + 16 * DRAW_PAIR_BYTES
+};
+
+typedef struct {
+  char commands[DRAW_LAYER_LIMIT];
+  size_t size, capacity;
+  DrawColor *pixels;
+  int active, ready;
+} DrawLayer;
+
 typedef struct DrawTexture {
   int id, width, height;
   DrawColor *pixels;
@@ -60,6 +74,7 @@ typedef struct DrawSurface {
   /* Exact commands that produced the current software canvas, when reusable. */
   char *frame;
   size_t frame_size, frame_capacity;
+  DrawLayer *layer;
   /* The rows to fill. Threads share a canvas by taking a band of rows each. */
   int first_row, last_row;
   /* Only overlay replay restricts columns. Zero last_col means full width. */
@@ -91,8 +106,25 @@ static DrawTexture **draw_slot(DrawSurface *s, int id) {
   return slot;
 }
 
-static void draw_drop(DrawSurface *s, int id) {
+/* An update to a foreground texture need not evict the background. */
+static void draw_changed(DrawSurface *s, int id) {
   s->frame_size = 0;
+  DrawLayer *layer = s->layer;
+  if (layer) {
+    for (size_t at = DRAW_CLEAR_BYTES; at < layer->size; at += DRAW_PAIR_BYTES) {
+      int32_t texture;
+      memcpy(&texture, layer->commands + at + 4, 4);
+      if (texture == id) {
+        layer->size = 0;
+        layer->ready = 0;
+        break;
+      }
+    }
+  }
+}
+
+static void draw_drop(DrawSurface *s, int id) {
+  draw_changed(s, id);
   if (!s->capacity) {
     return;
   }
@@ -118,6 +150,11 @@ static void draw_drop(DrawSurface *s, int id) {
 }
 
 static void draw_free(DrawSurface *s) {
+  if (s->layer) {
+    free(s->layer->pixels);
+    free(s->layer);
+    s->layer = NULL;
+  }
   while (s->textures) {
     draw_drop(s, s->textures->id);
   }
@@ -203,7 +240,7 @@ static int draw_texture_region(DrawSurface *s, int id, int width, const char *by
       size / row > (size_t)(t->height - y)) {
     return 0;
   }
-  s->frame_size = 0;
+  draw_changed(s, id);
   for (size_t j = 0; j < size / row; j++) {
     DrawColor *dst = t->pixels + (y + j) * t->width + x;
     memcpy(dst, bytes + j * row, row);

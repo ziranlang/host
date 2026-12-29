@@ -812,6 +812,72 @@ static void overlay_columns(void) {
   draw_free(&s);
 }
 
+/* Moving foreground over large, partially transparent textures. Compare
+ * every frame to serial replay, including camera and texture changes. */
+static void background_frames(void) {
+  enum { W = 351, H = 269 };
+
+  DrawSurface s = {0}, ref = {0};
+  DrawBands pool = {0};
+  for (int id = 1; id <= 3; id++) {
+    upload(&s, id, 2);
+    assert(draw_texture(&ref, id, 32, (const char *)s.textures->pixels, 32 * 32 * 4));
+  }
+  int32_t list[2500] = {DRAW_CLEAR, 0x76543210, W, H};
+  const char *bytes = (const char *)list;
+  for (int frame = 0; frame < 18; frame++) {
+    if (frame == 3 || frame == 5) {
+      int id = frame == 3 ? 3 : 2;
+      int32_t patch[] = {3, 4, -1, 0, 0, -1};
+      assert(draw_texture_region(&s, id, 2, (const char *)patch, sizeof patch));
+      assert(draw_texture_region(&ref, id, 2, (const char *)patch, sizeof patch));
+      assert(!pool.count || s.layer->ready == (id == 3));
+    }
+    if (frame == 8) {
+      draw_drop(&s, 1);
+      assert(!pool.count || !s.layer->ready);
+      upload(&s, 1, 1);
+      assert(draw_texture(&ref, 1, 32, (const char *)s.textures->pixels, 32 * 32 * 4));
+    }
+    if (frame == 11) {
+      list[3] += 30;
+    }
+    if (frame == 14) {
+      list[1]++;
+    }
+    int n = 4;
+    for (int i = 0; i < 68; i++) {
+      if (i <= 2) {
+        list[n++] = DRAW_STATE;
+        list[n] = i + 1;
+        n += DRAW_STATE_WORDS;
+      }
+      DrawVertex v[4];
+      if (i < 2) {
+        quad(v, i * 150 - (frame >= 16 ? 13 : 0), -4, 201, H, 0, 0, 1, 1, white);
+      } else {
+        quad(v, (i * 33 + frame) % W, (i * 47 + frame) % H, 11, 29, 0, 0, 1, 1, white);
+      }
+      list[n++] = DRAW_SHAPE | (4 << 8);
+      memcpy(list + n, v, sizeof v);
+      n += 4 * DRAW_VERTEX_WORDS;
+    }
+    assert(draw_run(&ref, bytes, n * 4));
+    assert(draw_bands(&pool, &s, bytes, n * 4));
+    assert(!memcmp(ref.pixels, s.pixels, s.width * s.height * 4));
+    assert(s.state.texture && s.state.texture->id == 3);
+    if (pool.count) {
+      int first = !frame || frame == 5 || frame == 8 || frame == 11 || frame == 14 ||
+                  frame == 16;
+      assert(s.layer && s.layer->ready == !first && s.layer->active == !first);
+      assert(frame || !s.layer->pixels);
+    }
+  }
+  draw_bands_free(&pool);
+  draw_free(&ref);
+  draw_free(&s);
+}
+
 /* Concentrate a layer of sloped tiles first above and then below the
  * midpoint. The partitions must move without changing any output pixels. */
 static void uneven_bands(void) {
@@ -910,6 +976,7 @@ int main(int argc, char **argv) {
   spans();
   rectangle_coverage();
   uneven_bands();
+  background_frames();
   pending_band();
   texture_regions();
   repeated_frames();

@@ -237,6 +237,26 @@ and mapping storage belong to the caller. Define `ZX_PAD_HEADER_ONLY` before
 including `gamepad.h` to compile the same codec directly into a portable C99
 program. Linked consumers can continue to use `gamepad.c`.
 
+## GPU drawing for desktop 2D windows
+
+`openGPU2D` takes the same dimensions and title as `open`. It requests a
+private SDL2 OpenGL ES 3 context and returns false if creation fails. The
+provider reports the renderer and API version at startup. A software GL
+driver such as llvmpipe cannot establish hardware performance.
+
+Use `drawTexture`, `drawTextureRegion` and `drawRun` with the same packed
+2D lists as the software window. Each frame starts with a clear and sets
+state before drawing. The provider batches up to eight textures, retains
+an RGBA8 framebuffer across swaps, and reads pixels only on an explicit
+`drawPixels` or `pixel` request. It does not accept local canvas submission
+or 3D mesh passes. `close` releases the context and all GL objects.
+
+The renderer uses the existing BSD-3-Clause host command parser and shader
+compiler, SDL2 window API and OpenGL ES 3.0 shaders. The mesh renderer uses
+an offscreen readback and cannot present an ordered 2D list directly. Both
+paths use the existing EGL and GLES dependencies. `tests/gpu2d.c` exercises
+the window and `--device` runs the same checks on a physical EGL device.
+
 ## Software window service
 
 A C99 application can bind `zxv_value_service("host")` to present a software

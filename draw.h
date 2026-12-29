@@ -44,6 +44,7 @@ typedef struct DrawTexture {
   DrawColor *pixels;
   struct DrawTexture *next, *previous, *chain;
   int opaque;
+  unsigned gpu_name;
 } DrawTexture;
 
 typedef struct {
@@ -185,8 +186,10 @@ static void draw_free(DrawSurface *s) {
   *s = (DrawSurface){0};
 }
 
-static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
-                        size_t size) {
+/* Both window renderers own the same texture index. The GPU keeps only a
+ * handle here and transfers pixels directly from the request. */
+static int draw_store_texture(DrawSurface *s, int id, int width, const char *bytes,
+                              size_t size, unsigned gpu_name) {
   draw_drop(s, id);
   if (!width) {
     return 1;
@@ -211,20 +214,23 @@ static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
     s->capacity = capacity;
   }
   DrawTexture *t = calloc(1, sizeof *t);
-  DrawColor *pixels = malloc(size);
-  if (!t || !pixels) {
+  DrawColor *pixels = gpu_name ? NULL : malloc(size);
+  if (!t || (!gpu_name && !pixels)) {
     free(t);
     free(pixels);
     return 0;
   }
-  memcpy(pixels, bytes, size);
+  if (pixels) {
+    memcpy(pixels, bytes, size);
+  }
   *t = (DrawTexture){.id = id,
                      .width = width,
                      .height = (int)(size / row),
                      .pixels = pixels,
                      .next = s->textures,
-                     .opaque = 1};
-  for (size_t i = 0; i < size / 4; i++) {
+                     .opaque = !gpu_name,
+                     .gpu_name = gpu_name};
+  for (size_t i = 0; pixels && i < size / 4; i++) {
     if (pixels[i].a != 255) {
       t->opaque = 0;
       break;
@@ -241,19 +247,23 @@ static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
   return 1;
 }
 
+static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
+                        size_t size) {
+  return draw_store_texture(s, id, width, bytes, size, 0);
+}
+
 /* Two origin words followed by tightly packed RGBA rows. Reject malformed
  * requests before changing any pixels or the texture's opacity hint. */
-static int draw_texture_region(DrawSurface *s, int id, int width, const char *bytes,
-                               size_t size) {
-  int32_t origin[2];
+static DrawTexture *draw_region_target(DrawSurface *s, int id, int width,
+                                       const char *bytes, size_t size,
+                                       int32_t origin[2]) {
   DrawTexture *t = s->capacity ? *draw_slot(s, id) : NULL;
-  if (!t || !bytes || size <= sizeof origin || width < 1 || width > t->width ||
+  if (!t || !bytes || size <= 8 || width < 1 || width > t->width ||
       (size_t)width > SIZE_MAX / sizeof(DrawColor)) {
     return 0;
   }
-  memcpy(origin, bytes, sizeof origin);
-  bytes += sizeof origin;
-  size -= sizeof origin;
+  memcpy(origin, bytes, 8);
+  size -= 8;
   int x = origin[0], y = origin[1];
   size_t row = (size_t)width * sizeof(DrawColor);
   if (x < 0 || x > t->width - width || y < 0 || y >= t->height || size % row ||
@@ -261,6 +271,20 @@ static int draw_texture_region(DrawSurface *s, int id, int width, const char *by
     return 0;
   }
   draw_changed(s, id);
+  return t;
+}
+
+static int draw_texture_region(DrawSurface *s, int id, int width, const char *bytes,
+                               size_t size) {
+  int32_t origin[2];
+  DrawTexture *t = draw_region_target(s, id, width, bytes, size, origin);
+  if (!t || !t->pixels) {
+    return 0;
+  }
+  int x = origin[0], y = origin[1];
+  size_t row = (size_t)width * 4;
+  bytes += 8;
+  size -= 8;
   for (size_t j = 0; j < size / row; j++) {
     DrawColor *dst = t->pixels + (y + j) * t->width + x;
     memcpy(dst, bytes + j * row, row);

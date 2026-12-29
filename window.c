@@ -3,6 +3,7 @@
 #include "bands.h"
 #include "draw.h"
 #include "gpu.h"
+#include "gpu2d.h"
 #include "present.h"
 #include "services.h"
 #include "zx/numeric_views.h"
@@ -28,9 +29,11 @@ typedef struct {
   DrawSurface draw;
   DrawBands bands;
   Gpu gpu;
+  Gl2d gl;
 } WindowHost;
 
 static void close_display(WindowHost *h) {
+  gl2d_close(&h->gl);
   gpu_free(&h->gpu);
   draw_bands_free(&h->bands);
   draw_free(&h->draw);
@@ -153,6 +156,42 @@ static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
 static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                             ZxValue data) {
   DrawSurface *draw = &h->draw;
+  if (h->gl.context) {
+    Gl2d *g = &h->gl;
+    if (!strcmp(op, "drawPixels")) {
+      if (!draw->width) {
+        return zx_void();
+      }
+      size_t length = (size_t)draw->width * draw->height * 4;
+      char *pixels = malloc(length);
+      if (!pixels) {
+        return zx_void();
+      }
+      glReadPixels(0, 0, draw->width, draw->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+      ZxValue result =
+          glGetError() == GL_NO_ERROR ? zx_byte_string(r, pixels, length) : zx_void();
+      free(pixels);
+      return result;
+    }
+    size_t size;
+    const char *bytes = request_bytes(r, data, &size);
+    if (!strcmp(op, "drawTexture")) {
+      return zx_boolean(gl2d_texture(g, draw, x, y, bytes, size));
+    }
+    if (!strcmp(op, "drawTextureRegion")) {
+      return zx_boolean(gl2d_region(draw, x, y, bytes, size));
+    }
+    if (!strcmp(op, "drawRun")) {
+      int ok = (bytes || !size) && data.type == ZX_STRING &&
+               gl2d_commands(g, draw, bytes, size) &&
+               (!x || gl2d_show(g, draw, h->window));
+      if (!ok) {
+        fprintf(stderr, "[gpu2d] rejected draw submission (%zu bytes)\n", size);
+      }
+      return zx_boolean(ok);
+    }
+    return zx_void();
+  }
   if (!strcmp(op, "drawPixels")) {
     return draw->pixels ? zx_byte_string(r, (const char *)draw->pixels,
                                          (size_t)draw->width * draw->height * 4)
@@ -625,13 +664,36 @@ static ZxValue gamepads(ZxRuntime *r, WindowHost *h) {
 static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                         ZxValue data) {
   SDL_Window *window = h->window;
-  if (!strcmp(op, "open")) {
+  int accelerated = !strcmp(op, "openGPU2D");
+  if (!strcmp(op, "open") || accelerated) {
     if (window || x < 1 || y < 1 || x > 16384 || y > 16384 || data.type != ZX_STRING ||
         SDL_InitSubSystem(SDL_INIT_VIDEO)) {
       return zx_boolean(0);
     }
     h->video = 1;
     h->prior_cursor = SDL_ShowCursor(SDL_QUERY);
+    if (accelerated) {
+      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+      SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+      SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+      SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+      SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+      char *title = zx_to_utf8(r, data);
+      h->window =
+          SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, x, y,
+                           SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL);
+      free(title);
+      int ok = h->window && gl2d_open(&h->gl, h->window);
+      SDL_GL_ResetAttributes();
+      if (!ok) {
+        fprintf(stderr, "[gpu2d] unable to open GLES 3 window: %s\n", SDL_GetError());
+        close_display(h);
+      }
+      return zx_boolean(h->window != NULL);
+    }
     /* The canvas is already in memory. A GL copy costs more and can wait for
      * the compositor while another window has the focus. */
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
@@ -707,9 +769,12 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     h->bands.presented = NULL;
+    if (h->gl.context && !strcmp(op, "present")) {
+      return zx_boolean(0);
+    }
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
   } else if (!strncmp(op, "gpu", 3)) {
-    return gpu_request(r, h, op, x, data);
+    return h->gl.context ? zx_void() : gpu_request(r, h, op, x, data);
   } else if (!strncmp(op, "draw", 4)) {
     return draw_request(r, h, op, x, y, data);
   } else if (!strcmp(op, "icons")) {
@@ -717,6 +782,16 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "iconSize") && x >= 0) {
     return window_icons(r, window, x, zx_void());
   } else if (!strcmp(op, "pixel")) {
+    if (h->gl.context) {
+      if (x < 0 || y < 0 || x >= h->draw.width || y >= h->draw.height) {
+        return zx_void();
+      }
+      DrawColor pixel;
+      glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &pixel);
+      return glGetError() == GL_NO_ERROR
+                 ? zx_number(pixel.r * 65536 + pixel.g * 256 + pixel.b)
+                 : zx_void();
+    }
     SDL_Surface *screen = SDL_GetWindowSurface(window);
     if (!screen || x < 0 || y < 0 || x >= screen->w || y >= screen->h ||
         SDL_LockSurface(screen)) {
@@ -768,6 +843,11 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "scale")) {
     int width, height;
     SDL_GetWindowSize(window, &width, &height);
+    if (h->gl.context && width && height) {
+      int w, hgt;
+      SDL_GL_GetDrawableSize(window, &w, &hgt);
+      return pair(r, (double)w / width, (double)hgt / height);
+    }
     SDL_Surface *screen = SDL_GetWindowSurface(window);
     if (!screen || !width || !height) {
       return zx_void();

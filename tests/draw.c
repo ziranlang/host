@@ -357,6 +357,14 @@ static void repeated_frames(void) {
   assert(draw_bands(&workers, &s, bytes, size));
   assert(s.pixels[63].r == 255);
   int32_t patch[] = {0, 0, (int32_t)0xff000000};
+  /* An upload, a patch and a drop outside the list must preserve reuse. */
+  size_t saved = s.frame_size;
+  assert(draw_texture(&s, 74, 1, (const char *)&texture, sizeof texture));
+  assert(s.frame_size == saved);
+  assert(draw_texture_region(&s, 74, 1, (const char *)patch, sizeof patch));
+  assert(s.frame_size == saved);
+  draw_drop(&s, 74);
+  assert(s.frame_size == saved);
   assert(draw_texture_region(&s, 73, 1, (const char *)patch, sizeof patch));
   assert(!s.frame_size && draw_bands(&workers, &s, bytes, size));
   assert(!s.pixels[0].r);
@@ -367,6 +375,17 @@ static void repeated_frames(void) {
   assert(draw_texture(&s, 73, 1, (const char *)&texture, sizeof texture));
   assert(!s.frame_size && draw_bands(&workers, &s, bytes, size));
   assert(s.pixels[0].r);
+  /* A later state matters even when the last shape uses the first texture. */
+  assert(draw_texture(&s, 75, 1, (const char *)&texture, sizeof texture));
+  list[n] = DRAW_STATE;
+  list[n + 1] = 75;
+  size_t extended = size + (1 + DRAW_STATE_WORDS) * 4;
+  assert(draw_bands(&workers, &s, bytes, extended));
+  assert(!workers.count || s.frame_size == extended);
+  draw_drop(&s, 75);
+  assert(!s.frame_size && !s.state.texture);
+  assert(!draw_bands(&workers, &s, bytes, extended));
+  assert(draw_bands(&workers, &s, bytes, size));
   /* Partial lists may depend on prior canvas pixels or inherited state. */
   assert(draw_bands(&workers, &s, bytes + 16, size - 16));
   assert(!s.frame_size);

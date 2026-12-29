@@ -42,7 +42,7 @@ static int compare(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
-static void measure(SDL_Window *window, int moving) {
+static void measure(SDL_Window *window, int moving, int upload) {
   DrawSurface s = {0}, reference = {0};
   DrawBands bands = {0};
   DrawColor texture[TILE * TILE];
@@ -80,6 +80,10 @@ static void measure(SDL_Window *window, int moving) {
     }
     waiting = updating = 0;
     Uint64 start = SDL_GetPerformanceCounter();
+    if (upload) {
+      texture[0].r++;
+      assert(draw_texture(&s, 2, TILE, (const char *)texture, sizeof texture));
+    }
     assert(draw_bands(&bands, &s, (const char *)list, n * 4));
     Uint64 drawn = SDL_GetPerformanceCounter();
     assert(show_canvas(window, &s));
@@ -105,7 +109,10 @@ static void measure(SDL_Window *window, int moving) {
   assert(draw_run(&reference, (const char *)list, n * 4));
   assert(!memcmp(s.pixels, reference.pixels, W * H * sizeof(DrawColor)));
   const char *names[] = {"draw", "wait", "convert", "update", "events", "total"};
-  printf("%s, %d frames, %d threads. Times in ms\n", moving ? "scrolling" : "unchanged",
+  printf("%s, %d frames, %d threads. Times in ms\n",
+         moving   ? "scrolling"
+         : upload ? "unused upload"
+                  : "unchanged",
          FRAMES, bands.count + 1);
   for (int i = 0; i < STAGES; i++) {
     double *v = sample[i];
@@ -125,8 +132,9 @@ int main(void) {
   SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
   SDL_Window *window = SDL_CreateWindow("frame", 0, 0, W, H, SDL_WINDOW_SHOWN);
   assert(window);
-  measure(window, 0);
-  measure(window, 1);
+  measure(window, 0, 0);
+  measure(window, 0, 1);
+  measure(window, 1, 0);
   SDL_DestroyWindow(window);
   SDL_Quit();
 }

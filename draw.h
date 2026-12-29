@@ -106,20 +106,39 @@ static DrawTexture **draw_slot(DrawSurface *s, int id) {
   return slot;
 }
 
-/* An update to a foreground texture need not evict the background. */
-static void draw_changed(DrawSurface *s, int id) {
-  s->frame_size = 0;
-  DrawLayer *layer = s->layer;
-  if (layer) {
-    for (size_t at = DRAW_CLEAR_BYTES; at < layer->size; at += DRAW_PAIR_BYTES) {
+static size_t draw_payload_words(uint32_t head) {
+  int op = head & 255;
+  return op == DRAW_CLEAR   ? 3
+         : op == DRAW_STATE ? DRAW_STATE_WORDS
+                            : (size_t)(head >> 8) * DRAW_VERTEX_WORDS;
+}
+
+/* Only validated software lists are cached. A texture prepared for a later
+ * frame can be uploaded without disturbing the current frame or its overlay. */
+static int draw_uses_texture(const char *bytes, size_t size, int id) {
+  for (size_t at = 0; at < size;) {
+    uint32_t head;
+    memcpy(&head, bytes + at, 4);
+    if ((head & 255) == DRAW_STATE) {
       int32_t texture;
-      memcpy(&texture, layer->commands + at + 4, 4);
+      memcpy(&texture, bytes + at + 4, 4);
       if (texture == id) {
-        layer->size = 0;
-        layer->ready = 0;
-        break;
+        return 1;
       }
     }
+    at += (1 + draw_payload_words(head)) * 4;
+  }
+  return 0;
+}
+
+static void draw_changed(DrawSurface *s, int id) {
+  if (draw_uses_texture(s->frame, s->frame_size, id)) {
+    s->frame_size = 0;
+  }
+  DrawLayer *layer = s->layer;
+  if (layer && draw_uses_texture(layer->commands, layer->size, id)) {
+    layer->size = 0;
+    layer->ready = 0;
   }
 }
 
@@ -150,6 +169,7 @@ static void draw_drop(DrawSurface *s, int id) {
 }
 
 static void draw_free(DrawSurface *s) {
+  s->frame_size = 0;
   if (s->layer) {
     free(s->layer->pixels);
     free(s->layer);
@@ -1281,9 +1301,7 @@ static int draw_splits(DrawSurface *s, const char *bytes, size_t size, DrawLoad 
     uint32_t head;
     memcpy(&head, bytes + at, 4);
     int op = head & 255;
-    size_t words = op == DRAW_CLEAR   ? 3
-                   : op == DRAW_STATE ? DRAW_STATE_WORDS
-                                      : (size_t)(head >> 8) * DRAW_VERTEX_WORDS;
+    size_t words = draw_payload_words(head);
     if (op < DRAW_CLEAR || op >= DRAW_GPU || (size - at) / 4 < words + 1) {
       return 0;
     }

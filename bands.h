@@ -215,10 +215,7 @@ static int draw_overlay(DrawSurface *s, const char *bytes, size_t size) {
   while (at < common) {
     uint32_t head;
     memcpy(&head, s->frame + at, 4);
-    size_t words = (head & 255) == DRAW_CLEAR   ? 3
-                   : (head & 255) == DRAW_STATE ? DRAW_STATE_WORDS
-                                                : (head >> 8) * DRAW_VERTEX_WORDS;
-    size_t length = (1 + words) * 4;
+    size_t length = (1 + draw_payload_words(head)) * 4;
     if (length > common - at || memcmp(s->frame + at, bytes + at, length)) {
       break;
     }

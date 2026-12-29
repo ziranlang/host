@@ -3,7 +3,9 @@
 #ifndef ZIRAN_HOST_GPU2D_H
 #define ZIRAN_HOST_GPU2D_H
 #include "gpu.h"
+#include "x11_device.h"
 #include <SDL.h>
+#include <SDL_syswm.h>
 #include <stddef.h>
 
 enum { GL2D_SLOTS = 8, GL2D_VERTICES = 12288 };
@@ -16,6 +18,9 @@ typedef struct {
 
 typedef struct {
   SDL_GLContext context;
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  X11Gpu *device;
+#endif
   Gpu mesh;
   GLuint program, vao, buffer, canvas, target, samplers[2][3];
   GLint viewport, max_texture;
@@ -114,7 +119,35 @@ static int gl2d_init(Gl2d *g) {
   return g->vertices && glGetError() == GL_NO_ERROR;
 }
 
+static Uint32 gl2d_flags(void) {
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  if (x11_device_requested()) {
+    return SDL_WINDOW_SHOWN;
+  }
+#endif
+  return SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL;
+}
+
 static int gl2d_open(Gl2d *g, SDL_Window *window) {
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  if (x11_device_requested()) {
+    SDL_SysWMinfo wm;
+    SDL_VERSION(&wm.version);
+    if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_X11) {
+      SDL_SetError("ZIRAN_X11_GPU requires an X11 window");
+      return 0;
+    }
+    XSync(wm.info.x11.display, False);
+    char message[256];
+    g->device = x11_gpu_open(DisplayString(wm.info.x11.display), wm.info.x11.window,
+                             message, sizeof message);
+    if (!g->device) {
+      SDL_SetError("%s", message);
+      return 0;
+    }
+    return gl2d_init(g);
+  }
+#endif
   g->context = SDL_GL_CreateContext(window);
   if (!g->context) {
     fprintf(stderr, "[gpu2d] context error: %s\n", SDL_GetError());
@@ -126,6 +159,9 @@ static int gl2d_open(Gl2d *g, SDL_Window *window) {
 
 static void gl2d_close(Gl2d *g) {
   /* All GL objects belong to the private, unshared window context. */
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  x11_gpu_close(g->device);
+#endif
   if (g->context) {
     SDL_GL_DeleteContext(g->context);
   }
@@ -473,12 +509,35 @@ static int gl2d_show(Gl2d *g, DrawSurface *s, SDL_Window *window) {
     return 0;
   }
   int w, h;
-  SDL_GL_GetDrawableSize(window, &w, &h);
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  char message[256];
+  if (g->device) {
+    SDL_GetWindowSize(window, &w, &h);
+    if (!x11_gpu_size(g->device, w, h, message, sizeof message)) {
+      fprintf(stderr, "[gpu2d] %s\n", message);
+      return 0;
+    }
+  } else
+#endif
+  {
+    SDL_GL_GetDrawableSize(window, &w, &h);
+  }
   glDisable(GL_SCISSOR_TEST);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
   glBlitFramebuffer(0, 0, s->width, s->height, 0, h, w, 0, GL_COLOR_BUFFER_BIT,
                     GL_NEAREST);
-  SDL_GL_SwapWindow(window);
+#ifdef ZIRAN_HOST_X11_DEVICE_H
+  if (g->device) {
+    if (!x11_gpu_present(g->device, message, sizeof message)) {
+      fprintf(stderr, "[gpu2d] %s\n", message);
+      glBindFramebuffer(GL_FRAMEBUFFER, g->target);
+      return 0;
+    }
+  } else
+#endif
+  {
+    SDL_GL_SwapWindow(window);
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, g->target);
   return glGetError() == GL_NO_ERROR;
 }

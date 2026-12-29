@@ -198,7 +198,7 @@ int main(int argc, char **argv) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    SDL_Window *window = SDL_CreateWindow("2D", 0, 0, 32, 16, SDL_WINDOW_OPENGL);
+    SDL_Window *window = SDL_CreateWindow("2D", 0, 0, 32, 16, gl2d_flags());
     assert(window && gl2d_open(&g, window));
     check(&g, window);
     check_overlay(&g);

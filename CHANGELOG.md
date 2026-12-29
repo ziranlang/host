@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- GPU2D games use the hardware GPU in nested X11 sessions with `ZIRAN_X11_GPU=device`.
 - Desktop 2D windows can draw and present directly with OpenGL ES 3, keeping sprites and terrain on the GPU.
 - Linux processes can change their own process group, lower core dump limits, control dumpability and request a signal on parent exit.
 - The native software renderer reuses unchanged frames even during offscreen texture uploads, preserves large background textures behind moving sprites, redraws and sends only the old and new cursor area to the window when possible, balances clustered sprites across drawing threads, picks up delayed work, draws point-filtered sprites at fractional zoom, sloped textures with transparency and black fades faster and uploads only changed texture regions.

@@ -44,6 +44,7 @@
       "draw.h",
       "gpu.h",
       "gpu2d.h",
+      "x11_device.h",
       "present.h",
       "channel.h",
       "controller.h",

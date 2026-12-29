@@ -119,7 +119,7 @@ static const char *request_bytes(ZxRuntime *r, ZxValue data, size_t *size) {
 /* Programs and meshes for 3D passes. Every call answers void without a GPU. */
 static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
                            ZxValue data) {
-  Gpu *gpu = h->gl.context ? &h->gl.mesh : &h->gpu;
+  Gpu *gpu = h->gl.mesh.shared ? &h->gl.mesh : &h->gpu;
   if (!gpu->shared) {
     SDL_SysWMinfo wm;
     SDL_VERSION(&wm.version);
@@ -159,7 +159,7 @@ static ZxValue gpu_request(ZxRuntime *r, WindowHost *h, const char *op, int x,
 static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, int y,
                             ZxValue data) {
   DrawSurface *draw = &h->draw;
-  if (h->gl.context) {
+  if (h->gl.mesh.shared) {
     Gl2d *g = &h->gl;
     if (!strcmp(op, "drawPixels")) {
       if (!draw->width) {
@@ -685,9 +685,8 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
       SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
       SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
       char *title = zx_to_utf8(r, data);
-      h->window =
-          SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, x, y,
-                           SDL_WINDOW_SHOWN | SDL_WINDOW_OPENGL);
+      h->window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED,
+                                   SDL_WINDOWPOS_CENTERED, x, y, gl2d_flags());
       free(title);
       int ok = h->window && gl2d_open(&h->gl, h->window);
       SDL_GL_ResetAttributes();
@@ -772,7 +771,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     h->bands.presented = NULL;
-    if (h->gl.context && !strcmp(op, "present")) {
+    if (h->gl.mesh.shared && !strcmp(op, "present")) {
       return zx_boolean(0);
     }
     return zx_boolean(present(window, x, y, data, !strcmp(op, "icon")));
@@ -785,7 +784,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "iconSize") && x >= 0) {
     return window_icons(r, window, x, zx_void());
   } else if (!strcmp(op, "pixel")) {
-    if (h->gl.context) {
+    if (h->gl.mesh.shared) {
       if (x < 0 || y < 0 || x >= h->draw.width || y >= h->draw.height) {
         return zx_void();
       }
@@ -846,7 +845,10 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   } else if (!strcmp(op, "scale")) {
     int width, height;
     SDL_GetWindowSize(window, &width, &height);
-    if (h->gl.context && width && height) {
+    if (h->gl.mesh.shared && width && height) {
+      if (h->gl.device) {
+        return pair(r, 1, 1);
+      }
       int w, hgt;
       SDL_GL_GetDrawableSize(window, &w, &hgt);
       return pair(r, (double)w / width, (double)hgt / height);

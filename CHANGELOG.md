@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Speed up point-filtered sprites and upload only changed texture regions in the native software renderer.
+- The native software renderer reuses unchanged frames, draws point-filtered sprites faster and uploads only changed texture regions.
 - The Linux window service keeps textures and a canvas and draws `ziran/raylib` primitives in native code. It draws with four threads, runs GLSL programs on the GPU and lets a waiting program sleep.
 - Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.
 - Set Android system bar colors, read launch and later intents with typed extras, report the font scale at launch, keep the program’s saved state through the final pause when closing an activity, set window flags, finish activities, open document, ringtone, date and time pickers, retain folder access and stream backups and ZIP entries.

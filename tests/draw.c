@@ -75,9 +75,13 @@ static void benchmark(int mode, int ids, int scale) {
   assert(!memcmp(expected, s.pixels, bytes));
   free(expected);
   printf("alpha=%d ids=%d tile=%d", mode, ids, scale);
-  for (int multi = 0; multi < 2; multi++) {
+  for (int multi = 0; multi < 3; multi++) {
     double times[31];
     for (int i = 0; i < 31; i++) {
+      /* Keep the original redraw cost visible alongside exact reuse. */
+      if (multi != 2) {
+        list[1] ^= 1;
+      }
       Uint64 start = SDL_GetPerformanceCounter();
       int ok = multi ? draw_bands(&bands, &s, (char *)list, size)
                      : draw_run(&s, (char *)list, size);
@@ -86,8 +90,12 @@ static void benchmark(int mode, int ids, int scale) {
                  SDL_GetPerformanceFrequency();
     }
     qsort(times, 31, sizeof(double), compare);
-    printf(" %d-thread %.3f (p90 %.3f)", multi ? bands.count + 1 : 1, times[15],
-           times[27]);
+    if (multi == 2) {
+      printf(" repeated %.3f (p90 %.3f)", times[15], times[27]);
+    } else {
+      printf(" %d-thread %.3f (p90 %.3f)", multi ? bands.count + 1 : 1, times[15],
+             times[27]);
+    }
   }
   puts("");
   draw_bands_free(&bands);
@@ -248,8 +256,53 @@ static void texture_regions(void) {
   draw_free(&s);
 }
 
+static void repeated_frames(void) {
+  DrawSurface s = {0};
+  DrawBands workers = {0};
+  int32_t list[1500] = {DRAW_CLEAR, 0, 8, 8, DRAW_STATE, 73};
+  int n = 5 + DRAW_STATE_WORDS;
+  DrawVertex vertices[4];
+  quad(vertices, 0, 0, 4, 4, 0, 0, 1, 1, white);
+  for (int i = 0; i < 50; i++) {
+    list[n++] = DRAW_SHAPE | (4 << 8);
+    memcpy(list + n, vertices, sizeof vertices);
+    n += 4 * DRAW_VERTEX_WORDS;
+  }
+  const char *bytes = (const char *)list;
+  size_t size = n * sizeof *list;
+  int32_t texture = 0x7fffffff;
+  assert(draw_texture(&s, 73, 1, (const char *)&texture, sizeof texture));
+  assert(draw_bands(&workers, &s, bytes, size));
+  assert(!workers.count || s.frame_size == size);
+  assert(draw_bands(&workers, &s, bytes, size));
+  assert(s.pixels[0].r && !s.pixels[63].r);
+  list[1] = -1;
+  assert(draw_bands(&workers, &s, bytes, size));
+  assert(s.pixels[63].r == 255);
+  int32_t patch[] = {0, 0, (int32_t)0xff000000};
+  assert(draw_texture_region(&s, 73, 1, (const char *)patch, sizeof patch));
+  assert(!s.frame_size && draw_bands(&workers, &s, bytes, size));
+  assert(!s.pixels[0].r);
+  DrawColor blank[64] = {{0}};
+  assert(draw_canvas(&s, 8, 8, (const char *)blank, sizeof blank));
+  assert(!s.frame_size && draw_bands(&workers, &s, bytes, size));
+  assert(s.pixels[63].r == 255);
+  assert(draw_texture(&s, 73, 1, (const char *)&texture, sizeof texture));
+  assert(!s.frame_size && draw_bands(&workers, &s, bytes, size));
+  assert(s.pixels[0].r);
+  /* Partial lists may depend on prior canvas pixels or inherited state. */
+  assert(draw_bands(&workers, &s, bytes + 16, size - 16));
+  assert(!s.frame_size);
+  memmove(list + 4, list + 5 + DRAW_STATE_WORDS, (n - 5 - DRAW_STATE_WORDS) * 4);
+  assert(draw_bands(&workers, &s, bytes, size - 4 * (1 + DRAW_STATE_WORDS)));
+  assert(!s.frame_size);
+  draw_bands_free(&workers);
+  draw_free(&s);
+}
+
 int main(int argc, char **argv) {
   texture_regions();
+  repeated_frames();
   if (argc == 2 && !strcmp(argv[1], "--bench")) {
     benchmark(0, 1, 32);
     benchmark(0, 2048, 32);

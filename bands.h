@@ -65,6 +65,11 @@ static void draw_bands_free(DrawBands *b) {
 }
 
 static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t size) {
+  /* The canvas is still presented by the window on a hit. No hash collisions
+   * or borrowed command buffers: compare the complete list, byte for byte. */
+  if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
+    return 1;
+  }
   if (!b->started) {
     draw_bands_start(b);
   }
@@ -91,6 +96,23 @@ static int draw_bands(DrawBands *b, DrawSurface *s, const char *bytes, size_t si
   for (int i = 0; i < b->count; i++) {
     SDL_SemWait(b->workers[i].done);
     ok = ok && b->workers[i].result;
+  }
+  /* draw_splits excluded GPU commands and resizes. Require an initial clear
+   * and an explicit state before any shape, so no incoming pixels or state
+   * affect replay. Bound storage to one full raylib command buffer. */
+  int32_t prefix[5];
+  memcpy(prefix, bytes, sizeof prefix);
+  if (ok && size <= 65536 * 4 && prefix[0] == DRAW_CLEAR && prefix[4] == DRAW_STATE) {
+    if (size > s->frame_capacity) {
+      char *next = realloc(s->frame, size);
+      if (!next) {
+        return ok;
+      }
+      s->frame = next;
+      s->frame_capacity = size;
+    }
+    memcpy(s->frame, bytes, size);
+    s->frame_size = size;
   }
   return ok;
 }

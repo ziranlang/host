@@ -57,6 +57,9 @@ typedef struct DrawSurface {
   /* Texture columns of the quad being drawn. */
   struct DrawColumn *columns;
   int column_count;
+  /* Exact commands that produced the current software canvas, when reusable. */
+  char *frame;
+  size_t frame_size, frame_capacity;
   /* The rows to fill. Threads share a canvas by taking a band of rows each. */
   int first_row, last_row;
 } DrawSurface;
@@ -87,6 +90,7 @@ static DrawTexture **draw_slot(DrawSurface *s, int id) {
 }
 
 static void draw_drop(DrawSurface *s, int id) {
+  s->frame_size = 0;
   if (!s->capacity) {
     return;
   }
@@ -117,6 +121,7 @@ static void draw_free(DrawSurface *s) {
   }
   free(s->pixels);
   free(s->columns);
+  free(s->frame);
   free(s->buckets);
   *s = (DrawSurface){0};
 }
@@ -196,6 +201,7 @@ static int draw_texture_region(DrawSurface *s, int id, int width, const char *by
       size / row > (size_t)(t->height - y)) {
     return 0;
   }
+  s->frame_size = 0;
   for (size_t j = 0; j < size / row; j++) {
     DrawColor *dst = t->pixels + (y + j) * t->width + x;
     memcpy(dst, bytes + j * row, row);
@@ -726,6 +732,7 @@ static int draw_canvas(DrawSurface *s, int width, int height, const char *bytes,
       (bytes && size != (size_t)width * height * 4)) {
     return 0;
   }
+  s->frame_size = 0;
   if (width != s->width || height != s->height) {
     DrawColor *pixels = malloc((size_t)width * height * 4);
     if (!pixels) {
@@ -793,6 +800,7 @@ static int draw_splits(DrawSurface *s, const char *bytes, size_t size) {
 
 /* Run a list of commands. A malformed list stops at the first bad command. */
 static int draw_run(DrawSurface *s, const char *bytes, size_t size) {
+  s->frame_size = 0;
   size_t at = 0;
   while (size - at >= 4) {
     uint32_t head;

@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Speed up point-filtered sprites and texture changes in the native software renderer.
+- Speed up point-filtered sprites and upload only changed texture regions in the native software renderer.
 - The Linux window service keeps textures and a canvas and draws `ziran/raylib` primitives in native code. It draws with four threads, runs GLSL programs on the GPU and lets a waiting program sleep.
 - Publish and read ranked Android launcher shortcuts with labels, resource icons and same-app actions.
 - Set Android system bar colors, read launch and later intents with typed extras, report the font scale at launch, keep the program’s saved state through the final pause when closing an activity, set window flags, finish activities, open document, ringtone, date and time pickers, retain folder access and stream backups and ZIP entries.
@@ -10,7 +10,6 @@
 - Use timed wake locks, vibration and toasts. Send Android broadcasts with URIs and typed extras to a package or a specific receiver in the same app.
 - Report memory-backed filesystem capacity and the online CPU count in browsers. Use the image error code for unavailable web services. Read Linux and Android system information, process IDs, limits, usage, scheduling data and POSIX timers without signal delivery. Change scheduling policy, CPU affinity and priority. Read and set the calling thread name, query local network interfaces and use private pseudoterminals.
 - Keep dated Android reminders at local time even if the alarm arrives before Android reports travel.
-
 - `zx_register_service_window` tells a service that the window goes to the background, before the services finish their writes.
 - Open raylib windows in apps with locked packages. Let SIGTERM and SIGINT end an app that uses gamepads on Linux.
 - `zx_java_class` finds a class of the Android app from any thread.
@@ -20,25 +19,19 @@
 - Decode alarm requests and encode status with the JSON module's raw-data codec.
 - Seek C streams with 64-bit positions on Windows and every 64-bit target,
   as LuaJIT does, instead of C's `long`.
-
 - Expose the C library's streams, file names, environment, commands, exit,
   locale and local time as explicit `host.*` natives for language adapters.
-
 - Deliver scheduled habit reminders through the Linux desktop notification
   service while the app runs, including when its window is hidden.
-
 - Wait for browser input and clipboard reads and writes through host suspension
   v1. Abort pending transfers on close and stop active gamepad effects.
 - Read millimetres and refresh rate from the active XRandR output and mode.
   Leave missing physical measurements unknown on virtual displays.
-
 - Send controller vibration requests through the SDL joystick and browser
   Gamepad APIs. Reject invalid parameters and unavailable devices.
-
 - Allocate the software framebuffer before exposing the X11 window ID so the
   first drawing operation preserves that ID. Read binary PNG selections from
   X11 clipboard owners, including incremental transfers.
-
 - Present software framebuffers and receive window, keyboard and mouse events
   through the optional Linux and browser window service. Request input focus
   explicitly on Linux. Support multiple X11 window icons and browser favicons.
@@ -50,12 +43,9 @@
   Read display names in browsers with Window Management permission. Write
   clipboard text through SDL and the browser Clipboard API. Expose the X11
   window ID and synchronous SDL clipboard text through the window service.
-
 - Declare BSD-3-Clause in the package manifest and include the license in the package.
-
 - Expose a reusable C controller mapping codec and input sampler. Support
   linked and header-only consumers. Read raw controller snapshots and standard
   bindings from SDL and the browser Gamepad API through the window service.
-
 - Allow a service to register both its string and value ABI while preserving
   duplicate registration errors within each ABI.

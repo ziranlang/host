@@ -177,6 +177,37 @@ static int draw_texture(DrawSurface *s, int id, int width, const char *bytes,
   return 1;
 }
 
+/* Two origin words followed by tightly packed RGBA rows. Reject malformed
+ * requests before changing any pixels or the texture's opacity hint. */
+static int draw_texture_region(DrawSurface *s, int id, int width, const char *bytes,
+                               size_t size) {
+  int32_t origin[2];
+  DrawTexture *t = s->capacity ? *draw_slot(s, id) : NULL;
+  if (!t || !bytes || size <= sizeof origin || width < 1 || width > t->width ||
+      (size_t)width > SIZE_MAX / sizeof(DrawColor)) {
+    return 0;
+  }
+  memcpy(origin, bytes, sizeof origin);
+  bytes += sizeof origin;
+  size -= sizeof origin;
+  int x = origin[0], y = origin[1];
+  size_t row = (size_t)width * sizeof(DrawColor);
+  if (x < 0 || x > t->width - width || y < 0 || y >= t->height || size % row ||
+      size / row > (size_t)(t->height - y)) {
+    return 0;
+  }
+  for (size_t j = 0; j < size / row; j++) {
+    DrawColor *dst = t->pixels + (y + j) * t->width + x;
+    memcpy(dst, bytes + j * row, row);
+    for (int i = 0; t->opaque && i < width; i++) {
+      if (dst[i].a != 255) {
+        t->opaque = 0;
+      }
+    }
+  }
+  return 1;
+}
+
 static int draw_factor(int factor, int s, int d, int sa, int da, int alpha) {
   switch (factor) {
   case 0x0300:

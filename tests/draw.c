@@ -220,7 +220,36 @@ static void differential(void) {
   draw_free(&ref);
 }
 
+static void texture_regions(void) {
+  DrawSurface s = {0};
+  int32_t patch[] = {30, 30, 0, 1, 2, 3};
+  const char *bytes = (const char *)patch;
+  assert(!draw_texture_region(&s, 73, 2, bytes, sizeof patch));
+  upload(&s, 73, 0);
+  DrawTexture *t = s.textures;
+  DrawColor expected[32 * 32];
+  memcpy(expected, t->pixels, sizeof expected);
+  assert(!draw_texture_region(&s, 72, 2, bytes, sizeof patch));
+  assert(!draw_texture_region(&s, 73, 0, bytes, sizeof patch));
+  assert(!draw_texture_region(&s, 73, 2, bytes, 8));
+  assert(!draw_texture_region(&s, 73, 2, bytes, sizeof patch - 1));
+  for (int i = 0; i < 2; i++) {
+    patch[i] = -1;
+    assert(!draw_texture_region(&s, 73, 2, bytes, sizeof patch));
+    patch[i] = 31;
+    assert(!draw_texture_region(&s, 73, 2, bytes, sizeof patch));
+    patch[i] = 30;
+  }
+  assert(t->opaque && !memcmp(expected, t->pixels, sizeof expected));
+  assert(draw_texture_region(&s, 73, 2, bytes, sizeof patch));
+  memcpy(expected + 30 * 32 + 30, patch + 2, 8);
+  memcpy(expected + 31 * 32 + 30, patch + 4, 8);
+  assert(!t->opaque && !memcmp(expected, t->pixels, sizeof expected));
+  draw_free(&s);
+}
+
 int main(int argc, char **argv) {
+  texture_regions();
   if (argc == 2 && !strcmp(argv[1], "--bench")) {
     benchmark(0, 1, 32);
     benchmark(0, 2048, 32);

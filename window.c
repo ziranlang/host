@@ -182,6 +182,13 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
     }
     return zx_boolean((bytes || !y) && draw_texture(draw, x, y, bytes, size));
   }
+  if (!strcmp(op, "drawTextureRegion")) {
+    int updated = draw_texture_region(draw, x, y, bytes, size);
+    if (updated && h->gpu.context) {
+      gpu_texture_drop(&h->gpu, x);
+    }
+    return zx_boolean(updated);
+  }
   if (!strcmp(op, "drawCanvas")) {
     return zx_boolean(bytes && draw_canvas(draw, x, y, bytes, size) &&
                       show_canvas(h->window, draw));

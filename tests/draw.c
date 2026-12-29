@@ -116,6 +116,36 @@ static void alpha_test(void) {
   }
 }
 
+/* Exercise short spans, both sample strides and unaligned starts. Include
+ * the last texel of the source and compare untouched neighbors as well. */
+static void spans(void) {
+  DrawState state = {0};
+  DrawColor src[65] = {0}, dst[37], expected[37];
+  DrawColumn cols[37] = {0};
+  for (int i = 0; i < 8192; i++) {
+    int step = 1 + i % 2, length = 1 + i / 2 % 33;
+    int start = i / 66 % 4;
+    DrawColor tint = {next_random(), next_random(), next_random(), next_random()};
+    int plain = i / 264 % 2;
+    if (plain) {
+      tint = white;
+    }
+    for (int x = 0; x < 37; x++) {
+      expected[x] = dst[x] =
+          (DrawColor){next_random(), next_random(), next_random(), next_random()};
+    }
+    for (int j = 0; j < length; j++) {
+      int x = start + j, k = 64 - (length - j - 1) * step;
+      cols[x].left = k;
+      int a = i % 7 == 0 ? 0 : i % 7 == 1 ? 255 : next_random() % 256;
+      src[k] = (DrawColor){next_random(), next_random(), next_random(), a};
+      draw_pixel(&state, expected + x, draw_tint(src[k], tint));
+    }
+    draw_span(dst, src, cols, start, start + length, step, 0, tint, plain);
+    assert(!memcmp(dst, expected, sizeof dst));
+  }
+}
+
 static void index_test(void) {
   DrawSurface s = {0};
   int32_t w[DRAW_STATE_WORDS] = {0};
@@ -335,6 +365,7 @@ static void pending_band(void) {
 }
 
 int main(int argc, char **argv) {
+  spans();
   pending_band();
   texture_regions();
   repeated_frames();

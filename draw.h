@@ -536,14 +536,73 @@ static inline void draw_over(DrawColor *dst, DrawColor c) {
   memcpy(dst, &word, 4);
 }
 
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+#include <emmintrin.h>
+
+/* Two RGBA pixels in 16-bit lanes. Multiplying a biased product by 257
+ * and keeping the high half implements /255 with the same rounding as
+ * draw_scaled (bias 128) or truncation as in draw_tint (bias 1). */
+static inline __m128i draw_products(__m128i c, __m128i weight, int bias) {
+  __m128i q = _mm_add_epi16(_mm_mullo_epi16(c, weight), _mm_set1_epi16(bias));
+  return _mm_mulhi_epu16(q, _mm_set1_epi16(257));
+}
+
+static inline __m128i draw_pair(__m128i src, __m128i dst) {
+  __m128i a = _mm_shufflelo_epi16(src, 255);
+  a = _mm_shufflehi_epi16(a, 255);
+  return _mm_add_epi16(draw_products(src, a, 128),
+                       draw_products(dst, _mm_sub_epi16(_mm_set1_epi16(255), a), 128));
+}
+
+/* A point-sampled span can read consecutive pixels or every other pixel
+ * at half scale. Both loads stay inside the first and last selected texels. */
+static inline void draw_block(DrawColor *row, const DrawColor *src, int step,
+                              __m128i tint, int white) {
+  __m128i pixels = _mm_loadu_si128((const __m128i_u *)src);
+  if (step == 2) {
+    __m128i tail = _mm_loadu_si128((const __m128i_u *)(src + 3));
+    pixels = _mm_castps_si128(_mm_shuffle_ps(
+        _mm_castsi128_ps(pixels), _mm_castsi128_ps(tail), _MM_SHUFFLE(3, 1, 2, 0)));
+  }
+  __m128i zero = _mm_setzero_si128();
+  if ((_mm_movemask_epi8(_mm_cmpeq_epi8(pixels, zero)) & 0x8888) == 0x8888) {
+    return;
+  }
+  if (white && (_mm_movemask_epi8(_mm_cmpeq_epi8(pixels, _mm_set1_epi8(-1))) &
+                0x8888) == 0x8888) {
+    _mm_storeu_si128((__m128i_u *)row, pixels);
+    return;
+  }
+  __m128i lo = _mm_unpacklo_epi8(pixels, zero), hi = _mm_unpackhi_epi8(pixels, zero);
+  if (!white) {
+    lo = draw_products(lo, tint, 1);
+    hi = draw_products(hi, tint, 1);
+  }
+  __m128i dst = _mm_loadu_si128((const __m128i_u *)row);
+  lo = draw_pair(lo, _mm_unpacklo_epi8(dst, zero));
+  hi = draw_pair(hi, _mm_unpackhi_epi8(dst, zero));
+  _mm_storeu_si128((__m128i_u *)row, _mm_packus_epi16(lo, hi));
+}
+#endif
+
 static inline void draw_span(DrawColor *row, const DrawColor *src,
-                             const DrawColumn *cols, int begin, int end, int linear,
+                             const DrawColumn *cols, int begin, int end, int step,
                              int opaque, DrawColor tint, int white) {
-  if (white && opaque) {
-    if (linear) {
-      memcpy(row + begin, src + cols[begin].left, (end - begin) * sizeof *row);
-      return;
+  if (white && opaque && step == 1) {
+    memcpy(row + begin, src + cols[begin].left, (end - begin) * sizeof *row);
+    return;
+  }
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+  if (step && end - begin >= 4) {
+    int32_t rgba;
+    memcpy(&rgba, &tint, 4);
+    __m128i color = _mm_unpacklo_epi8(_mm_set1_epi32(rgba), _mm_setzero_si128());
+    for (; begin + 4 <= end; begin += 4) {
+      draw_block(row + begin, src + cols[begin].left, step, color, white);
     }
+  }
+#endif
+  if (white && opaque) {
     for (int x = begin; x < end; x++) {
       row[x] = src[cols[x].left];
     }
@@ -604,14 +663,19 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
   }
   DrawColumn *columns = s->columns;
   int point = !state->filter && !state->blend;
-  int linear = 1;
+  int step = 1;
   for (int x = x0; x < x1; x++) {
     float u = (float)((double)plane->ds * x + plane->s) * t->width;
     u -= state->filter ? 0.5f : 0;
     int i = draw_floor(u);
     if (point) {
       columns[x].left = draw_wrap(i, t->width, state->wrap);
-      linear &= columns[x].left - columns[x0].left == x - x0;
+      if (x == x0 + 1 && columns[x].left - columns[x0].left == 2) {
+        step = 2;
+      }
+      if (columns[x].left - columns[x0].left != (x - x0) * step) {
+        step = 0;
+      }
       continue;
     }
     columns[x] = (DrawColumn){draw_wrap(i, t->width, state->wrap),
@@ -651,7 +715,7 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
             continue;
           }
           if (begin < x) {
-            draw_span(row, src, columns, begin, x, linear, t->opaque, tint, white);
+            draw_span(row, src, columns, begin, x, step, t->opaque, tint, white);
           }
           if (times == 2) {
             DrawColor c = src[columns[x].left];
@@ -665,7 +729,7 @@ static int draw_quad(DrawSurface *s, const DrawVertex *v, const DrawPlane *plane
         }
       }
       if (begin < x1) {
-        draw_span(row, src, columns, begin, x1, linear, t->opaque, tint, white);
+        draw_span(row, src, columns, begin, x1, step, t->opaque, tint, white);
       }
       continue;
     }

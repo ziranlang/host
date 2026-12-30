@@ -515,7 +515,8 @@ static void release_clock_timer(void *data) {
   free(timer);
 }
 
-static const ZxClass clock_timer_class = {"clock timer", release_clock_timer, NULL};
+static const ZxClass clock_timer_class = {.name = "clock timer",
+                                          .finalize = release_clock_timer};
 
 static ZxValue start_clock_timer(ZxRuntime *r, double clock) {
   if (!(clock >= 0 && clock <= INT_MAX && floor(clock) == clock)) {

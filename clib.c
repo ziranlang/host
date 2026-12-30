@@ -222,7 +222,7 @@ static void finalize(void *data) {
   free(file);
 }
 
-static const ZxClass stream_class = {"FILE*", finalize, NULL};
+static const ZxClass stream_class = {.name = "FILE*", .finalize = finalize};
 
 static ZxValue new_stream(ZxRuntime *r, FILE *stream, int standard) {
   HostStream *file = calloc(1, sizeof *file);

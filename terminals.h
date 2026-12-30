@@ -21,7 +21,8 @@ static void release_terminal(void *payload) {
   free(port);
 }
 
-static const ZxClass terminal_class = {"pseudoterminal", release_terminal, NULL};
+static const ZxClass terminal_class = {.name = "pseudoterminal",
+                                       .finalize = release_terminal};
 
 static ZxValue terminal_open(ZxRuntime *r, HostTerminal *master, int flags) {
   if (master && !master->master) {

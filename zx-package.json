@@ -53,6 +53,7 @@
       "services.h",
       "service.json",
       "window.c",
+      "window-web.h",
       "window.ts"
     ],
     "native": "native.json"

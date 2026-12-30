@@ -551,6 +551,20 @@ export async function prepare() {
           break;
         case "getTitle":
           return document.title;
+        case "presentRGBA": {
+          if (!validSize || typeof data !== "string" || data.length !== x * y * 2) {
+            return false;
+          }
+          if (view.width !== x) view.width = x;
+          if (view.height !== y) view.height = y;
+          const context = view.getContext("2d");
+          if (!context) return false;
+          const image = context.createImageData(x, y);
+          const units = new Uint16Array(image.data.buffer);
+          for (let i = 0; i < units.length; ++i) units[i] = data.charCodeAt(i);
+          context.putImageData(image, 0, 0);
+          return true;
+        }
         case "present":
         case "icon": {
           if (!validSize || !Array.isArray(data) || data.length !== x * y) {

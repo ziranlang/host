@@ -127,6 +127,15 @@ to prevent forced takeover. Only the last image alias closes a handle.
 Disposal releases any endpoints left open. These calls cannot address the
 launching terminal.
 
+On the web the same operations use private in-memory terminal pairs. The
+provider shares the image’s Linux control layout and Emscripten’s termios
+flags. It handles canonical line input, raw bytes, echo, flow control,
+window changes and hangup. A pair has 16 KiB of buffering per direction.
+A synchronous call that would need to wait for its peer returns `EAGAIN`.
+There is no controlling session, signal delivery or physical serial line.
+The provider never opens a host device. `tests/terminal.py` exercises the
+same endpoints with CPython, Linux ZX and the browser Wasm executor.
+
 ## C providers
 
 A provider can declare one C implementation for all three hosts.

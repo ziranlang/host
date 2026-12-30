@@ -1,5 +1,8 @@
 #ifndef ZIRAN_HOST_TERMINALS_H
 #define ZIRAN_HOST_TERMINALS_H
+#ifdef __EMSCRIPTEN__
+#include "web-terminal.h"
+#endif
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -208,6 +211,8 @@ static ZxValue host_terminal(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return terminal_reply(r, ioctl(fd, TIOCSCTTY, 0));
   }
   errno = EINVAL;
+#elif defined(__EMSCRIPTEN__)
+  return web_terminal(r, args, n);
 #else
   (void)args;
   (void)n;

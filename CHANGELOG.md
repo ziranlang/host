@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Browser apps can open private pseudoterminals, edit lines, transfer raw bytes and resize terminals.
 - WebGPU windows render batched sprites, texture updates and depth-tested WGSL meshes directly on the GPU.
 - Browser games draw batched 2D sprites in WebAssembly and present packed frames.
 - GPU2D windows leave an unchanged frame on screen, and `sleep` takes microseconds beside its milliseconds, so waiting for the next frame no longer spins.

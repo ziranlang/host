@@ -36,8 +36,10 @@ void zx_host_register(ZxRuntime *runtime, void *host) {
   (void)host;
   zx_clib_register(runtime);
 #ifdef __EMSCRIPTEN__
-  DrawSurface *surface = calloc(1, sizeof(*surface));
-  if (!surface) zx_error("cannot allocate window surface");
+  BrowserWindow *surface = calloc(1, sizeof(*surface));
+  if (!surface) {
+    zx_error("cannot allocate window surface");
+  }
   zx_web_register_value_service("host", browser_draw, surface, browser_draw_dispose);
 #endif
 #ifndef __EMSCRIPTEN__

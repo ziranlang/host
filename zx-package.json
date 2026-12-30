@@ -54,6 +54,7 @@
       "service.json",
       "window.c",
       "window-web.h",
+      "webgpu.ts",
       "window.ts"
     ],
     "native": "native.json"

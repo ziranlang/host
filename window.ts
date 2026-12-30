@@ -1,5 +1,5 @@
-// The application draws into an RGBA framebuffer. The browser provides only
-// presentation, window geometry and the queue of device events.
+import { requestGPU, gpuWindow } from "./webgpu.ts";
+
 function connectedGamepads() {
   if (!navigator.getGamepads) {
     return;
@@ -148,6 +148,18 @@ async function clipboardPNG() {
 }
 
 export async function prepare() {
+  // Window creation is synchronous once the portable program starts.
+  const device = await requestGPU().catch((error: unknown) => new Error(String(error)));
+  let gpu: ReturnType<typeof gpuWindow> | undefined;
+  function gpuError(message: string) {
+    console.error(message);
+    const notice = document.createElement("p");
+    notice.setAttribute("role", "alert");
+    notice.style.cssText =
+      "position:fixed;inset:0;z-index:2147483647;background:#202020;color:white;padding:1rem";
+    notice.textContent = message;
+    document.body.appendChild(notice);
+  }
   const manager = window as Window & { getScreenDetails?(): Promise<DisplayDetails> };
   let permission: PermissionStatus | undefined;
   let details: DisplayDetails | undefined;
@@ -294,6 +306,8 @@ export async function prepare() {
     return true;
   }
   function dispose() {
+    gpu?.dispose();
+    gpu = undefined;
     listeners?.abort();
     waiting = undefined;
     for (const actuator of effects.keys()) {
@@ -431,9 +445,15 @@ export async function prepare() {
     observer.observe(node);
     node.focus();
     view = node;
+    return node;
   }
   return {
-    dispose,
+    dispose() {
+      dispose();
+      if (!(device instanceof Error)) {
+        device.destroy();
+      }
+    },
     callValue(request: unknown, runtime?: WindowRuntime) {
       if (!Array.isArray(request) || request.length !== 4) {
         return;
@@ -443,6 +463,23 @@ export async function prepare() {
         return;
       }
       const validSize = x > 0 && x <= 16384 && y > 0 && y <= 16384;
+      if (op === "openGPU2D" && !view && validSize && typeof data === "string") {
+        if (device instanceof Error) {
+          gpuError(device.message);
+          return false;
+        }
+        try {
+          const canvas = open(x, y, data);
+          gpu = gpuWindow(canvas, device, gpuError);
+          canvas.dataset.zxGpu = "";
+          Object.assign(canvas, { zxSubmit: gpu.submit });
+          return true;
+        } catch (error) {
+          dispose();
+          gpuError(String(error));
+          return false;
+        }
+      }
       if (op === "open" && !view && validSize && typeof data === "string") {
         open(x, y, data);
         return true;
@@ -555,13 +592,21 @@ export async function prepare() {
           if (!validSize || typeof data !== "string" || data.length !== x * y * 2) {
             return false;
           }
-          if (view.width !== x) view.width = x;
-          if (view.height !== y) view.height = y;
+          if (view.width !== x) {
+            view.width = x;
+          }
+          if (view.height !== y) {
+            view.height = y;
+          }
           const context = view.getContext("2d");
-          if (!context) return false;
+          if (!context) {
+            return false;
+          }
           const image = context.createImageData(x, y);
           const units = new Uint16Array(image.data.buffer);
-          for (let i = 0; i < units.length; ++i) units[i] = data.charCodeAt(i);
+          for (let i = 0; i < units.length; ++i) {
+            units[i] = data.charCodeAt(i);
+          }
           context.putImageData(image, 0, 0);
           return true;
         }

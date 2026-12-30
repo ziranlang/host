@@ -4,6 +4,8 @@
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <net/if.h>
 #include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #if !defined(__ANDROID__) || __ANDROID_API__ >= 24
 #include <ifaddrs.h>
 #include <netpacket/packet.h>
@@ -68,6 +70,31 @@ static ZxValue host_interfaces(ZxRuntime *r, ZxValue self, const ZxValue *args,
   (void)self;
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
   double op = argument_number(args, n, 0, "host.interfaces");
+  if (op == 4) {
+    size_t length;
+    char *name = argument_bytes(r, args, n, 1, &length, "host.interfaces");
+    struct ifreq request = {0};
+    if (!length || length >= sizeof request.ifr_name || memchr(name, 0, length)) {
+      free(name);
+      errno = ENODEV;
+      return failure(r);
+    }
+    memcpy(request.ifr_name, name, length);
+    free(name);
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+      return failure(r);
+    }
+    int result = ioctl(fd, SIOCGIFMTU, &request);
+    int error = errno;
+    close(fd);
+    if (result < 0) {
+      errno = error;
+      return failure(r);
+    }
+    ZxValue out[] = {zx_number(0), zx_number(request.ifr_mtu)};
+    return zx_array(r, out, 2);
+  }
   if (op == 0) {
     char *name = argument_bytes(r, args, n, 1, NULL, "host.interfaces");
     unsigned index = if_nametoindex(name);

@@ -109,7 +109,8 @@ public structures and constants. Guest images have no access to these calls.
 ## Local interfaces and pseudoterminals
 
 `host.interfaces` looks up a name or index (0, 1) or returns a snapshot of
-names or addresses (2, 3). The list operations require Android API 24 or
+names or addresses (2, 3). Operation 4 reads the named interface’s MTU with
+`SIOCGIFMTU` on a private socket. The list operations require Android API 24 or
 Linux. Names and socket addresses cross as copied byte strings. The C
 adapter allocates the public lists. The provider discards its native list
 before returning. It sends no network traffic.

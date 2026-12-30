@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- GPU2D windows leave an unchanged frame on screen, and `sleep` takes microseconds beside its milliseconds, so waiting for the next frame no longer spins.
 - GPU2D games use the hardware GPU in nested X11 sessions with `ZIRAN_X11_GPU=device`.
 - Desktop 2D windows can draw and present directly with OpenGL ES 3, keeping sprites and terrain on the GPU.
 - Linux processes can change their own process group, lower core dump limits, control dumpability and request a signal on parent exit.

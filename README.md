@@ -248,7 +248,9 @@ Use `drawTexture`, `drawTextureRegion` and `drawRun` with the same packed
 2D lists as the software window. Each frame starts with a clear and sets
 state before drawing. The provider batches up to eight textures, retains
 an RGBA8 framebuffer across swaps, and reads pixels only on an explicit
-`drawPixels` or `pixel` request. Local canvas submissions are rejected.
+`drawPixels` or `pixel` request. A frame equal to the one on screen is not
+drawn or presented again until the window is exposed, resized or restored.
+Local canvas submissions are rejected.
 GLSL meshes share the window context. The renderer resolves multisampled
 geometry to a texture and composites it in draw order on the GPU. `close` releases the context and all GL objects.
 

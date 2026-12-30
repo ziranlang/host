@@ -14,10 +14,12 @@
 #include <SDL_syswm.h>
 #include <X11/Xatom.h>
 #include <X11/extensions/Xrandr.h>
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct {
   SDL_Window *window;
@@ -217,6 +219,7 @@ static ZxValue draw_request(ZxRuntime *r, WindowHost *h, const char *op, int x, 
   }
   if (!strcmp(op, "drawCanvas")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     return zx_boolean(bytes && draw_canvas(draw, x, y, bytes, size) &&
                       show_canvas(h->window, draw));
   }
@@ -545,6 +548,7 @@ static ZxValue next_event(ZxRuntime *r, WindowHost *h, int wait) {
     case SDL_WINDOWEVENT:
       /* Even an exposure with no input requires a full repaint. */
       h->bands.presented = NULL;
+      h->gl.shown = 0;
       switch (e.window.event) {
       case SDL_WINDOWEVENT_MINIMIZED:
       case SDL_WINDOWEVENT_MAXIMIZED:
@@ -747,8 +751,15 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
   }
   if (!strcmp(op, "close")) {
     close_display(h);
-  } else if (!strcmp(op, "sleep") && x > 0 && x <= 1000) {
+  } else if (!strcmp(op, "sleep") && x >= 0 && x <= 1000 && y >= 0 && y < 1000) {
+#ifdef _WIN32
     SDL_Delay(x);
+#else
+    /* Rounding down to milliseconds made the caller spin through the rest. */
+    struct timespec rest = {x / 1000, (x % 1000 * 1000 + y) * 1000L};
+    while (nanosleep(&rest, &rest) && errno == EINTR) {
+    }
+#endif
   } else if (!strcmp(op, "x11Window")) {
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
@@ -771,6 +782,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_boolean(ok);
   } else if (!strcmp(op, "present") || !strcmp(op, "icon")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     if (h->gl.mesh.shared && !strcmp(op, "present")) {
       return zx_boolean(0);
     }
@@ -821,6 +833,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return pair(r, x, y);
   } else if (!strcmp(op, "size") && x > 0 && y > 0 && x <= 16384 && y <= 16384) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     SDL_SetWindowSize(window, x, y);
   } else if (!strcmp(op, "minSize") && x > 0 && y > 0) {
     SDL_SetWindowMinimumSize(window, x, y);
@@ -873,15 +886,19 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     return zx_void();
   } else if (!strcmp(op, "maximize")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     SDL_MaximizeWindow(window);
   } else if (!strcmp(op, "minimize")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     SDL_MinimizeWindow(window);
   } else if (!strcmp(op, "restore")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     SDL_RestoreWindow(window);
   } else if (!strcmp(op, "visible")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     if (x) {
       SDL_ShowWindow(window);
     } else {
@@ -895,6 +912,7 @@ static ZxValue dispatch(ZxRuntime *r, WindowHost *h, const char *op, int x, int 
     SDL_SetWindowAlwaysOnTop(window, x ? SDL_TRUE : SDL_FALSE);
   } else if (!strcmp(op, "fullscreen")) {
     h->bands.presented = NULL;
+    h->gl.shown = 0;
     int active = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
     if (!active && x) {
       SDL_GetWindowPosition(window, &h->normal_x, &h->normal_y);

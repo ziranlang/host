@@ -85,8 +85,10 @@ static void check(Gl2d *g, SDL_Window *window) {
     assert(gl2d_commands(g, &s, (char *)list, n * 4));
     assert(s.frame_size == (size_t)n * 4);
     assert(draw_run(&cpu, (char *)list, n * 4));
+    /* An equal frame leaves the window alone, a changed picture does not. */
+    assert(!window || g->shown == (i == 1));
     if (window) {
-      assert(gl2d_show(g, &s, window));
+      assert(gl2d_show(g, &s, window) && g->shown);
     }
     DrawColor pixels[32 * 16];
     glReadPixels(0, 0, 32, 16, GL_RGBA, GL_UNSIGNED_BYTE, pixels);

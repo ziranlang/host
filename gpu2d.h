@@ -30,6 +30,7 @@ typedef struct {
   GLenum primitive;
   DrawState state;
   DrawBounds damage;
+  int shown; /* The window has this frame. An exposure resets it. */
 } Gl2d;
 
 /* Keep image rows in upload order. The final GPU blit changes orientation.
@@ -415,6 +416,7 @@ static int gl2d_commands(Gl2d *g, DrawSurface *s, const char *bytes, size_t size
   if (size && size == s->frame_size && !memcmp(s->frame, bytes, size)) {
     return 1;
   }
+  g->shown = 0;
   draw_overlay_bounds(s, bytes, size, s->height / 2, &g->damage);
   s->frame_size = 0;
   g->count = g->slots = 0;
@@ -508,6 +510,9 @@ static int gl2d_show(Gl2d *g, DrawSurface *s, SDL_Window *window) {
   if (!s->width || g->mesh.open) {
     return 0;
   }
+  if (g->shown) {
+    return 1;
+  }
   int w, h;
 #ifdef ZIRAN_HOST_X11_DEVICE_H
   char message[256];
@@ -539,6 +544,7 @@ static int gl2d_show(Gl2d *g, DrawSurface *s, SDL_Window *window) {
     SDL_GL_SwapWindow(window);
   }
   glBindFramebuffer(GL_FRAMEBUFFER, g->target);
-  return glGetError() == GL_NO_ERROR;
+  g->shown = glGetError() == GL_NO_ERROR;
+  return g->shown;
 }
 #endif

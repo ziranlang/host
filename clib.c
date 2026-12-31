@@ -508,6 +508,86 @@ static ZxValue host_fpeek(ZxRuntime *r, ZxValue self, const ZxValue *args, size_
 /* Files, environment and process -----------------------------------------*/
 
 #include "interfaces.h"
+/* Overlapping pipe-to-file writes depend on the kernel's page copy routine,
+ * including alignment and transfer length. Use one private source page at
+ * a time. No image file name or descriptor crosses the host boundary. */
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#include <fcntl.h>
+#include <sys/mman.h>
+
+static int splice_page(char *data, size_t *length, size_t offset, size_t gap) {
+  long page = sysconf(_SC_PAGESIZE);
+  if (page <= 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  offset %= (size_t)page;
+  if (*length > (size_t)page - offset) {
+    *length = (size_t)page - offset;
+  }
+  if (gap >= *length) {
+    return 0;
+  }
+  int fd = memfd_create("splice", MFD_CLOEXEC);
+  if (fd < 0) {
+    return -1;
+  }
+  int ends[2];
+  if (pipe2(ends, O_CLOEXEC) < 0) {
+    int error = errno;
+    close(fd);
+    errno = error;
+    return -1;
+  }
+  loff_t source = offset, dest = offset + gap;
+  ssize_t count = (ssize_t)*length;
+  errno = 0;
+  int ok = pwrite(fd, data, *length, source) == count &&
+           splice(fd, &source, ends[1], NULL, *length, 0) == count &&
+           splice(ends[0], NULL, fd, &dest, *length, 0) == count &&
+           pread(fd, data, *length, offset + gap) == count;
+  int error = errno;
+  close(ends[0]);
+  close(ends[1]);
+  close(fd);
+  if (!ok) {
+    errno = error ? error : EIO;
+    return -1;
+  }
+  return 0;
+}
+#endif
+
+static ZxValue host_splice_overlap(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                   size_t n) {
+  (void)self;
+  double offset = argument_number(args, n, 0, "host.spliceOverlap");
+  double gap = argument_number(args, n, 1, "host.spliceOverlap");
+  size_t length;
+  char *data = argument_bytes(r, args, n, 2, &length, "host.spliceOverlap");
+  if (!(offset >= 0 && offset < size_bound() && floor(offset) == offset && gap > 0 &&
+        gap < length && floor(gap) == gap && length <= 65536)) {
+    free(data);
+    errno = EINVAL;
+    return failure(r);
+  }
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+  if (splice_page(data, &length, (size_t)offset, (size_t)gap) < 0) {
+    int error = errno;
+    free(data);
+    errno = error;
+    return failure(r);
+  }
+#else
+  /* The portable file table copies the nonoverlapping prefix, then
+   * reads the next portion from the modified inode. */
+  length = (size_t)gap;
+#endif
+  ZxValue values[] = {zx_number(0), bytes_value(r, data, length)};
+  free(data);
+  return zx_array(r, values, 2);
+}
+
 #include "terminals.h"
 
 #include "process_info.h"
@@ -820,6 +900,7 @@ static const struct {
 } clib_natives[] = {{"host.identity", host_identity},
                     {"host.interfaces", host_interfaces},
                     {"host.terminal", host_terminal},
+                    {"host.spliceOverlap", host_splice_overlap},
                     {"host.clockTimer", host_clock_timer},
                     {"host.machine", host_machine},
                     {"host.scheduler", host_scheduler},

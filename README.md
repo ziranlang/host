@@ -114,6 +114,17 @@ public structures and constants. Guest images have no access to these calls.
   high). It can only lower or retain the calling process's core dump limits
   and returns their previous values in the same format as kind 0.
 
+## Overlapping splice writes
+
+When a pipe span refers to the destination inode and the write overlaps
+unread bytes, `host.spliceOverlap` receives the source offset, forward
+distance and bytes. On desktop Linux it uses a private anonymous file and
+pipe to reproduce the running kernel's copy order for one source page.
+The result can vary with alignment and length. No host path or descriptor
+is supplied by the caller. Other targets keep the portable file table's
+forward copy order. Native errors propagate to the caller. Compare
+`tests/splice_overlap.py` with CPython in fresh working directories.
+
 ## Local interfaces and pseudoterminals
 
 `host.interfaces` looks up a name or index (0, 1) or returns a snapshot of

@@ -25,6 +25,42 @@ static ZxValue process_numbers(ZxRuntime *r, const double *fields, size_t n) {
   return zx_array(r, values, n + 1);
 }
 
+/* Query the executing thread, never the machine that built the image. Only
+ * XCR0 is readable here. Other indices can fault even with OSXSAVE set. */
+#if defined(__x86_64__)
+#include <asm/prctl.h>
+#include <cpuid.h>
+#endif
+static ZxValue process_x86(ZxRuntime *r, int kind, double index, double subleaf) {
+  if (!(index >= 0 && index <= UINT32_MAX && index == floor(index) && subleaf >= 0 &&
+        subleaf <= UINT32_MAX && subleaf == floor(subleaf)) ||
+      (kind == 6 && index != 0)) {
+    errno = EINVAL;
+    return failure(r);
+  }
+#if defined(__x86_64__) && defined(ARCH_GET_CPUID) && defined(SYS_arch_prctl)
+  /* Linux can disable CPUID per thread. Don't execute a faulting instruction. */
+  long enabled = syscall(SYS_arch_prctl, ARCH_GET_CPUID, 0UL);
+  if (enabled != 1) {
+    if (!enabled) {
+      errno = EPERM;
+    }
+    return failure(r);
+  }
+  unsigned a, b, c, d;
+  if (kind == 5) {
+    __cpuid_count((unsigned)index, (unsigned)subleaf, a, b, c, d);
+    return process_numbers(r, (double[]){a, b, c, d}, 4);
+  }
+  if (__get_cpuid(1, &a, &b, &c, &d) && (c & bit_OSXSAVE)) {
+    __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    return process_numbers(r, (double[]){a, d}, 2);
+  }
+#endif
+  errno = ENOSYS;
+  return failure(r);
+}
+
 static ZxValue process_bytes(ZxRuntime *r, const void *data, size_t size) {
   ZxValue values[] = {zx_number(0), bytes_value(r, data, size)};
   return zx_array(r, values, 2);
@@ -139,6 +175,11 @@ static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, siz
   (void)self;
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
   double kind = argument_number(args, n, 0, "host.machine");
+  if (kind == 5 || kind == 6) {
+    double index = argument_number(args, n, 1, "host.machine");
+    double subleaf = kind == 5 ? argument_number(args, n, 2, "host.machine") : 0;
+    return process_x86(r, (int)kind, index, subleaf);
+  }
   if (kind == 0) {
     struct utsname u = {0};
     if (uname(&u)) {

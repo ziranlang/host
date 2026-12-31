@@ -66,7 +66,7 @@ return an array beginning with zero on success or an errno and its message on
 failure. Unsupported host queries report `ENOSYS`. The language adapter owns the
 public structures and constants. Guest images have no access to these calls.
 
-- `host.machine(kind, selector)` returns the six 65-byte system name fields
+- `host.machine(kind, selector, ...)` returns the six 65-byte system name fields
   for kind 0 and uptime, three scaled loads, memory and process counters for
   kind 1. Kind 2 reads the page size, clock ticks, CPU counts, argument size,
   or process and file limits. Kind 3 returns the CPU 0 cache discovery error
@@ -80,6 +80,11 @@ public structures and constants. Guest images have no access to these calls.
   `sysinfo` sample. Web uses the Wasm memory limit and the sum of reusable
   allocator space and bytes above the program break. Other allocations also
   consume this space. It does not measure the host disk or browser storage.
+  On Linux x86-64, kind 5 takes a CPUID leaf and subleaf and returns EAX,
+  EBX, ECX and EDX in that order. Kind 6 takes index zero and returns the
+  low and high words of XCR0 when OSXSAVE is enabled. Inputs and outputs
+  are unsigned 32-bit words. Both calls check thread CPUID access and
+  report errors on unsupported hosts.
 - `host.clockTimer(op, value, ...)` creates a kernel timer with `SIGEV_NONE`
   for operation 0 and a clock ID. Operations 1–4 take its opaque handle and
   delete it, read overruns, read the current state or set a deadline and

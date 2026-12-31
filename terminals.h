@@ -86,7 +86,21 @@ static ZxValue terminal_control(ZxRuntime *r, int fd, int op, int option,
 
   size_t size = op < 6 ? sizeof data.words : sizeof data.window;
   if (op == 4 || op == 6) {
-    if (ioctl(fd, op == 4 ? TCGETS : TIOCGWINSZ, &data) < 0) {
+    if (op == 4) {
+      /* libc can report input speed bits absent from raw TCGETS. Pack
+       * only the fields present in the image's Linux termios layout. */
+      struct termios attr;
+      if (tcgetattr(fd, &attr) < 0) {
+        return failure(r);
+      }
+      data.words[0] = attr.c_iflag;
+      data.words[1] = attr.c_oflag;
+      data.words[2] = attr.c_cflag;
+      data.words[3] = attr.c_lflag;
+      unsigned char *tail = (unsigned char *)&data + 4 * sizeof(uint32_t);
+      tail[0] = attr.c_line;
+      memcpy(tail + 1, attr.c_cc, 19);
+    } else if (ioctl(fd, TIOCGWINSZ, &data) < 0) {
       return failure(r);
     }
     ZxValue result[] = {zx_number(0), bytes_value(r, (const char *)&data, size)};
@@ -155,7 +169,7 @@ static ZxValue host_terminal(ZxRuntime *r, ZxValue self, const ZxValue *args,
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
   double kind = argument_number(args, n, 0, "host.terminal");
   double value = argument_number(args, n, 2, "host.terminal");
-  if (!(kind >= 0 && kind <= 17 && floor(kind) == kind && value >= INT_MIN &&
+  if (!(kind >= 0 && kind <= 18 && floor(kind) == kind && value >= INT_MIN &&
         value <= INT_MAX && floor(value) == value)) {
     errno = EINVAL;
     return failure(r);
@@ -209,6 +223,16 @@ static ZxValue host_terminal(ZxRuntime *r, ZxValue self, const ZxValue *args,
       return failure(r);
     }
     return terminal_reply(r, ioctl(fd, TIOCSCTTY, 0));
+  case 18: {
+    char name[PATH_MAX];
+    int error = ttyname_r(fd, name, sizeof name);
+    if (error) {
+      errno = error;
+      return failure(r);
+    }
+    ZxValue result[] = {zx_number(0), text_value(r, name)};
+    return zx_array(r, result, 2);
+  }
   }
   errno = EINVAL;
 #elif defined(__EMSCRIPTEN__)

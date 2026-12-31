@@ -70,7 +70,10 @@ public structures and constants. Guest images have no access to these calls.
   for kind 0 and uptime, three scaled loads, memory and process counters for
   kind 1. Kind 2 reads the page size, clock ticks, CPU counts, argument size,
   or process and file limits. Kind 3 returns the CPU 0 cache discovery error
-  and 15 cache attributes. Linux cache indices expose associativity even
+  and 15 cache attributes. Kind 7 reads the running GNU libc and thread
+  library version strings (selectors 2 and 3) with `confstr`. Hosts without
+  a GNU ABI return only the success status. Native errors remain errors.
+  Linux cache indices expose associativity even
   when libc does not. On the web, kind 2 with selector 3 reads the number of
   logical processors available to the browser from `navigator.hardwareConcurrency`.
   The single-threaded Emscripten libc reports one thread for this query. The
@@ -128,7 +131,10 @@ drain, control flow, flush, send a break or query the foreground group or
 session. Operations 14 through 16 read bytes, write bytes or change the
 status flags. Operation 17 requests a controlling terminal on a private
 slave with `TIOCSCTTY`. The provider rejects masters and nonzero arguments
-to prevent forced takeover. Only the last image alias closes a handle.
+to prevent forced takeover. Operation 18 returns the endpoint name from
+`ttyname_r` in the current mount namespace. Operation 4 packs libc's
+`tcgetattr` flags into the image layout, including encoded input speeds.
+Only the last image alias closes a handle.
 Disposal releases any endpoints left open. These calls cannot address the
 launching terminal.
 

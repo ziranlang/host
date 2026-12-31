@@ -173,8 +173,30 @@ EM_JS(int, zx_web_online_processors, (), {
 
 static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
   (void)self;
-#if defined(__linux__) && !defined(__EMSCRIPTEN__)
   double kind = argument_number(args, n, 0, "host.machine");
+  if (kind == 7) {
+    double key = argument_number(args, n, 1, "host.machine");
+    if (key != 2 && key != 3) {
+      errno = EINVAL;
+      return failure(r);
+    }
+#if defined(__GLIBC__) && !defined(__EMSCRIPTEN__)
+    char version[128];
+    int selector = key == 2 ? _CS_GNU_LIBC_VERSION : _CS_GNU_LIBPTHREAD_VERSION;
+    errno = 0;
+    size_t length = confstr(selector, version, sizeof version);
+    if (!length || length > sizeof version) {
+      errno = length ? ERANGE : (errno ? errno : ENODATA);
+      return failure(r);
+    }
+    ZxValue values[] = {zx_number(0), text_value(r, version)};
+#else
+    /* No native GNU ABI. The image supplies its target ABI strings. */
+    ZxValue values[] = {zx_number(0)};
+#endif
+    return zx_array(r, values, sizeof values / sizeof *values);
+  }
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
   if (kind == 5 || kind == 6) {
     double index = argument_number(args, n, 1, "host.machine");
     double subleaf = kind == 5 ? argument_number(args, n, 2, "host.machine") : 0;
@@ -233,7 +255,6 @@ static ZxValue host_machine(ZxRuntime *r, ZxValue self, const ZxValue *args, siz
   }
   errno = EINVAL;
 #elif defined(__EMSCRIPTEN__)
-  double kind = argument_number(args, n, 0, "host.machine");
   if (kind == 4) {
     /* Image files share the Wasm allocator. Count reusable allocator space
      * and the unallocated range from the program break to the memory limit.

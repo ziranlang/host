@@ -378,7 +378,7 @@ static ZxValue web_terminal_control(ZxRuntime *r, WebPair *p, int op, int action
 static ZxValue web_terminal(ZxRuntime *r, const ZxValue *args, size_t n) {
   double kind = argument_number(args, n, 0, "host.terminal");
   double value = argument_number(args, n, 2, "host.terminal");
-  if (!(kind >= 0 && kind <= 17 && floor(kind) == kind && value >= INT_MIN &&
+  if (!(kind >= 0 && kind <= 18 && floor(kind) == kind && value >= INT_MIN &&
         value <= INT_MAX && floor(value) == value)) {
     return web_terminal_error(r, 22);
   }
@@ -395,6 +395,10 @@ static ZxValue web_terminal(ZxRuntime *r, const ZxValue *args, size_t n) {
     web_terminal_close(port);
   } else if (op == 14) {
     return web_terminal_read(r, port, option);
+  } else if (op == 18) {
+    char name[64];
+    snprintf(name, sizeof name, "/dev/pts/%u", p->id);
+    return web_terminal_result(r, text_value(r, port->master ? "/dev/ptmx" : name));
   } else if (!p->master) {
     return web_terminal_error(r, 5);
   } else {

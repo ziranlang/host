@@ -7,6 +7,8 @@ import tty
 master, slave = os.openpty()
 peer = os.open(os.ptsname(master), os.O_RDWR | os.O_NOCTTY)
 try:
+    assert os.ttyname(peer) == os.ttyname(slave) == os.ptsname(master)
+    assert os.ttyname(master) != os.ttyname(slave)
     mode = termios.tcgetattr(slave)
     mode[3] &= ~termios.ECHO
     termios.tcsetattr(slave, termios.TCSANOW, mode)
